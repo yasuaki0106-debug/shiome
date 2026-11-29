@@ -799,7 +799,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v127';
+const APP_VER = 'v128';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -1029,10 +1029,15 @@ function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状
   // 1. 今の状態：4段階の点
   const dots = t.names.map((nm, k) => '<i class="bd' + (k < t.stage ? ' done' : k === t.stage ? ' now' : '') + '"></i>').join('');
   const tile1 = '<div class="tile"><span class="tag tg1">01</span><span class="tl">今の状態</span><b class="tv s' + t.stage + '">' + esc(t.name) + '</b><div class="bdots">' + dots + '</div><small class="ts">' + (t.stage + 1) + '／4 段階</small></div>';
-  // 2. 中期のメーター（0〜100、75に印）
-  const R = 30, C = 2 * Math.PI * R, v = Math.max(0, Math.min(100, t.m)), ang = 0.75 * 2 * Math.PI - Math.PI / 2, mxp = 40 + R * Math.cos(ang), myp = 40 + R * Math.sin(ang);
-  const ring = '<svg viewBox="0 0 80 80" class="ring"><circle cx="40" cy="40" r="' + R + '" class="rg-bg"/><circle cx="40" cy="40" r="' + R + '" class="rg-fg' + (v >= 75 ? ' hi' : '') + '" stroke-dasharray="' + (C * v / 100).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 40 40)"/><circle cx="' + mxp.toFixed(1) + '" cy="' + myp.toFixed(1) + '" r="3.2" class="rg-mk"/><text x="40" y="46" text-anchor="middle" class="rg-n">' + Math.round(v) + '</text></svg>';
-  const tile2 = '<div class="tile"><span class="tag tg2">02</span><span class="tl">中期の判定</span>' + ring + '<small class="ts">● の75で上がり始め</small></div>';
+  // 2. 反転の材料（4つ）：中期だけで決めない
+  const d = S.d, n = d.c.length, wk = (() => { const H = (S.bg && S.bg.hist) || []; return NaN; })();
+  const mUp = t.m >= 20 && t.maxSince >= 20, priceOk = t.negN === 0;
+  const F = (S.etff && S.etff.flows) || [], f5 = F.slice(-5).reduce((a, x) => a + x[1], 0);
+  let cbUp = false; if (S.cb && S.cb.days) { const ps = []; for (let k = n - 4; k < n; k++) { const kk = dkey(d.t[k]); if (ok(S.cb.days[kk])) ps.push(S.cb.days[kk] / d.c[k] - 1); } cbUp = ps.length >= 2 && ps[ps.length - 1] > ps[0]; }
+  const money = F.length && f5 > 0 ? 2 : cbUp ? 1 : 0;
+  const M4 = [['中期', mUp ? 2 : t.m >= 10 ? 1 : 0, Math.round(t.m) + (mUp ? '・上向き' : '')], ['値段', priceOk ? 2 : t.negN === 1 ? 1 : 0, priceOk ? '安値を割っていない' : '崩れる合図 ' + t.negN], ['底らしさ', t.g >= 70 ? 2 : t.g >= 50 ? 1 : 0, Math.round(t.g) + '%'], ['お金の流れ', money, F.length ? (f5 > 0 ? 'ETF流入' : cbUp ? '売りが和らぐ' : 'ETF流出') : '—']];
+  const nOk = M4.filter(x => x[1] === 2).length;
+  const tile2 = '<div class="tile"><span class="tag tg2">02</span><span class="tl">反転の材料</span><b class="tv num">' + nOk + '<small class="of">／4</small></b><ul class="m4">' + M4.map(x => '<li class="m' + x[1] + '"><i></i><span>' + x[0] + '</span><em>' + esc(x[2]) + '</em></li>').join('') + '</ul></div>';
   // 3. 逃げる線まで：-5%〜+10%の棒
   let tile3 = '';
   if (stop) { const lo = -0.05, hi = 0.10, x = Math.max(0, Math.min(1, (dist - lo) / (hi - lo))) * 100, z = (0 - lo) / (hi - lo) * 100;
@@ -1049,9 +1054,13 @@ function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状
   const leg = items.map(x => '<div class="lgr"><span class="lg"><i style="background:' + (COL[x.sym] || '#64748b') + '"></i>' + x.sym + ' <b class="num">' + usd(x.v) + '</b> <small>' + (yen(x.v) ? yen(x.v) + '・' : '') + Math.round(x.v / V * 100) + '%・' + pc(x.v / x.cost - 1, 0) + '</small></span><span class="lgp num">' + x.qty.toLocaleString('en-US') + '株 × <b>$' + p2(x.px) + '</b>（買値 $' + p2(x.cost / x.qty) + '）<em class="' + (x.live ? 'lv1' : 'lv0') + '">' + (x.live ? '実際の値段' : '目安（換算）') + '</em></span></div>').join('');
   const tile4 = items.length ? '<div class="tile wide"><span class="tag tg4">04</span><span class="tl">持ち物</span><div class="pv"><b class="tv num">' + usd(V) + '</b><span class="yen">' + yen(V) + '</span></div><div class="pv"><span class="pl num ' + (pl >= 0 ? 'pos' : 'neg') + '">' + (pl >= 0 ? '+' : '-') + usd(Math.abs(pl)) + (yen(pl) ? '・' + yen(pl) : '') + '（' + pc(pl / Cst) + '）</span></div>' +
     (ok(dd) ? '<small class="pday">米国の前の引けから ' + (dd >= 0 ? '+' : '-') + usd(Math.abs(dd)) + (yen(dd) ? '（' + yen(dd) + '）' : '') + '</small>' : '') + '<div class="mix">' + seg + '</div><div class="lgs">' + leg + '</div><small class="ts">損益は買値から。値段は今の目安（MSTR・COINは24時間取引のトークン化株式、2倍は米国の最新の値段から換算）' + (ok(fxJPY()) ? '。1ドル' + fxJPY().toFixed(1) + '円' : '') + '。正確な値段はmoomooで</small></div>' : '';
-  // 反転のチェックの進み具合
-  const ck = [20, 50, 75].map(n => '<span class="ck' + (t.maxSince >= n ? ' on' : '') + '"><i></i>中期' + n + '</span>').join('<b class="ckl"></b>');
-  const pipe = '<div class="tile wide"><span class="tag tg5">05</span><span class="tl">反転のチェック</span><div class="ckrow">' + ck + '</div><small class="ts">崩れる合図 ' + t.negN + '／3 点いた（' + t.risk + '）・底の候補から' + t.days + '日目</small></div>';
+  // 底の出口の3段階：下げ止まり（値段）→ 上抜け（値段）→ 確認（中期75）
+  let pk = Math.max(0, n - 600); for (let k = pk; k < n; k++) if (d.c[k] > d.c[pk]) pk = k;
+  let lowB = Infinity; for (let k = pk; k < n - 30; k++) lowB = Math.min(lowB, d.c[k]); let low30 = Infinity; for (let k = n - 30; k < n; k++) low30 = Math.min(low30, d.c[k]);
+  const q30 = low30 >= lowB; let h7 = 0, h20 = 0; for (let k = n - 8; k < n - 1; k++) h7 = Math.max(h7, d.h[k]); for (let k = n - 21; k < n - 1; k++) h20 = Math.max(h20, d.h[k]);
+  const st3 = [['下げ止まり', q30 && c > h7, '1週間の高値 ' + usd(h7)], ['上抜け', q30 && c > h20, '20日の高値 ' + usd(h20)], ['確認', t.m >= 75, '中期75']];
+  const ck = st3.map(x => '<span class="ck' + (x[1] ? ' on' : '') + '"><i></i>' + x[0] + '</span>').join('<b class="ckl"></b>');
+  const pipe = '<div class="tile wide"><span class="tag tg5">05</span><span class="tl">底の出口</span><div class="ckrow">' + ck + '</div><small class="ts">次の線：' + (st3.find(x => !x[1]) || ['', '', 'そろった'])[2] + '（朝9時の終値で）・30日間 安値更新' + (q30 ? 'なし' : 'あり') + '・崩れる合図 ' + t.negN + '／3</small></div>';
   return '<section class="bento">' + tile1 + tile2 + (tile3 ? tile3.replace('class="tile"', 'class="tile wide"') : '') + tile4 + pipe + '</section>';
 }
 function stateBanner() { // 判定タブの一番上：今の状態をひと目で（4段階・反転の否定の危険度・逃げる線までの距離）
