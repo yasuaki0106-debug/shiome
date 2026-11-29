@@ -786,7 +786,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v118';
+const APP_VER = 'v119';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -842,7 +842,7 @@ function planAheadCard() { // 月曜から先の予定を、日付順に。今�
   if (!p4On() && !P3 && ex && !ladderLots().length) items.push([ex - 7 * 36e5, fmt(ex - 9 * 36e5) + ' 夜〜翌朝6時', '1本目の期限の日。届いていなければ、引成（引けに成行）で買う。アプリと通知でも知らせます']);
   items.sort((a, b) => a[0] - b[0]);
   const ifs = p4On() ? [['BTCの朝9時の終値が' + usd(P4.stop) + 'を割ったら', 'その夜の通常取引で、MSTU→MSTR、CONL→COINに替える（ASSTは売らない）。アプリと通知で知らせる'], ['上がったら', '何もしない。BTCが約' + usd(P4.mstuBE) + 'を超えると、MSTUが買値に戻る目安。上がり始めの確認（中期75）が出ても、もう2倍なのでやることはない'], ['揉み合いなら', '何もしない。値段を見すぎない'], ['天井の時期（2029年ごろの見込み）', 'アプリの出口の合図で、分けて売る']] : P3 ? [['下がったら', '①MSTRと②MSTUの指値が届く。届いたら「今日やること」のボタンを押すだけ'], ['上がったら', '指値は届かない。その分は12/2〜12/10に回して、材料で下げなければ12/10の夜に買う。上がり始めの確認（中期75）が出たら、MSTRも全部MSTUへ'], ['BTCの朝9時の終値が' + usd(P3.stop) + 'を割ったら', 'その夜に、MSTUを全部MSTRに替える（MSTRは売らない）。アプリに警報が出る'], ['横ばいなら', '指値を置いたまま待つ。12/10の夜までに使い切る']] : [['下がったら', '2〜4本目の指値が順に届く。届いたらアプリで記録するだけ。損切りはしない'], ['上がったら', '1本目は期限に成行で買い、2〜4本目は置いたまま。上がり始めの確認（中期75）が出たら、残りの指値を取り消して確認買いと2倍への切り替え。アプリと通知で知らせます'], ['分かれ目（' + (S.rt ? usd(S.rt.level) : '前の底の3%下') + '）を終値で割ったら', '慌てて売らない。買い下がりの指値が届きやすくなる局面。2倍は持たない'], ['12/10以降に条件がそろったら', '「今どこ？」の「2倍の狙い方」の3つ（材料が過ぎた・分かれ目の上・直前20日の高値の上抜け）がそろえば、一部をMSTUで狙う。割ったらMSTRへ']];
-  return '<section class="card" id="c-ahead"><h2>これからの予定（あなたの場合）</h2><ol class="ahead">' + items.slice(0, 10).map(x => '<li><b>' + esc(x[1]) + '</b><span>' + esc(x[2]) + '</span></li>').join('') + '</ol><h3>値動きごとの動き方</h3><ul class="wh">' + ifs.map(x => '<li class="ref"><b>' + esc(x[0]) + '</b><small>' + esc(x[1]) + '</small></li>').join('') + '</ul><p class="sub">どの場合も、アプリと通知が「今日やること」を出します。毎朝9時20分以降に開いて、上から順にやれば大丈夫です。</p></section>';
+  return '<section class="card qcard" id="c-ahead"><h2>これからの予定（あなたの場合）' + qBtn() + '</h2><ol class="ahead">' + items.slice(0, 10).map(x => '<li><b>' + esc(x[1]) + '</b><span>' + esc(x[2]) + '</span></li>').join('') + '</ol><h3>値動きごとの動き方</h3><ul class="wh">' + ifs.map(x => '<li class="ref"><b>' + esc(x[0]) + '</b><small>' + esc(x[1]) + '</small></li>').join('') + '</ul><p class="sub">どの場合も、アプリと通知が「今日やること」を出します。毎朝9時20分以降に開いて、上から順にやれば大丈夫です。</p></section>';
 }
 function todoCard() { // 画面を開いて最初に見る場所：今日やることを番号で並べる
   const p = S.plan; if (!p) return '';
@@ -1005,6 +1005,17 @@ function nasdaqWeekly() { // ナスダックの週足（各週の最後の終値
   const rsi = l > 0 ? 100 - 100 / (1 + g / l) : 100, w = C.slice(-14), m = w.reduce((a, b) => a + b, 0) / 14, md = w.reduce((a, b) => a + Math.abs(b - m), 0) / 14, cci = md > 0 ? (C[n - 1] - m) / (0.015 * md) : 0;
   return { d: W[n - 1][0], rsi, cci };
 }
+function qBtn() { return '<button class="qbtn" data-q="1" aria-label="説明を開く">?</button>'; }
+function stateBanner() { // 判定タブの一番上：今の状態をひと目で（4段階・反転の否定の危険度・逃げる線までの距離）
+  const t = S._turn; if (!t || !S.d) return '';
+  const c = S.d.c[S.d.c.length - 1], stop = p4On() ? P4.stop : null, dist = stop ? c / stop - 1 : NaN;
+  const rc = ['r0', 'r1', 'r2', 'r3'][t.negN];
+  return '<section class="banner"><div class="bn-main"><span class="bn-lab">今の状態</span><b class="bn-state s' + t.stage + '">' + esc(t.name) + '</b></div><div class="bn-row">' +
+    '<span class="bn-chip"><i>中期</i><b>' + Math.round(t.m) + '</b><small>75で上がり始め</small></span>' +
+    '<span class="bn-chip ' + rc + '"><i>反転の否定</i><b>' + t.risk + '</b><small>合図 ' + t.negN + '／3</small></span>' +
+    (stop ? '<span class="bn-chip ' + (dist < 0 ? 'r3' : dist < 0.02 ? 'r2' : dist < 0.05 ? 'r1' : 'r0') + '"><i>逃げる線まで</i><b>' + pc(dist) + '</b><small>終値 ' + usd(c) + '</small></span>' : '') +
+    '</div></section>';
+}
 function turnCard() { // 底から反転までの位置：底らしさ（底の水準にどこまで近いか）と中期の判定（上向きに変わったか）の、毎日の変化
   const bg = S.bg; if (!bg || !bg.hist || bg.hist.length < 20 || !S.R) return '';
   const pct = S.R.hz.m.sc.pct, mIdx = new Map(Array.from(S.d.t).map((t, i) => [dkey(t), i]));
@@ -1032,10 +1043,12 @@ function turnCard() { // 底から反転までの位置：底らしさ（底の�
     ['終値が6月の底（$58,526）を割る', lastClose < 58526, '弱い合図。二番底の形が崩れかける（2倍の逃げる線と同じ所）'],
     ['中期の判定が一桁に戻る（10未満）', days > 3 && mNow < 10, '中ぐらいの合図。上向きの動きが消えて、底がまだ先だった可能性'],
     ['終値が底の候補（' + usd(d.l[li]) + '）を割る', lastClose < d.l[li], '強い合図。底の候補が崩れて、新しい安値。反転はいったん否定']];
-  const negBox = '<h3>反転が否定される合図</h3><ul class="wh">' + neg.map(x => '<li class="' + (x[1] ? 'ng' : 'ok') + '"><b>' + esc(x[0]) + '</b><span class="num">' + (x[1] ? '点いた' : 'まだ') + '</span><small>' + esc(x[2]) + '</small></li>').join('') + '</ul>';
+  const negBox = '<h3>反転が否定される合図</h3><ul class="wh">' + neg.map(x => '<li class="' + (x[1] ? 'ng' : 'ref') + '"><b>' + esc(x[0]) + '</b><span class="num">' + (x[1] ? '点いた' : 'まだ') + '</span><small>' + esc(x[2]) + '</small></li>').join('') + '</ul>';
   const checkBox = '<h3>反転のチェック（底の候補：' + md(bT) + 'の安値 ' + usd(d.l[li]) + '、今日で' + days + '日目）</h3><ul class="wh">' + chk + '</ul><p><b>' + verdict + '</b>。今の中期は ' + Math.round(mNow) + '、底の候補からの最高は ' + Math.round(maxSince) + '。</p>' + negBox;
-  return '<section class="card" id="c-turn"><h2>底から反転までの位置</h2><div class="tsteps">' + steps + '</div>' + checkBox + '<p><b>今は「' + ST[stage][0] + '」</b>：' + ST[stage][1] + '。底らしさ ' + Math.round(cur.g) + '%（1週間前 ' + Math.round(wkAgo.g) + '%）、中期の判定 ' + Math.round(cur.m) + '（1週間前 ' + Math.round(wkAgo.m) + '）。</p>' +
-    '<svg viewBox="0 0 ' + Wd + ' ' + Hh + '" class="chart" role="img" aria-label="底らしさと中期の判定の毎日の変化">' + g + '</svg><p class="keys"><span><i class="k-tg"></i>底らしさ（値段が下がるほど上がる）</span><span><i class="k-tm"></i>中期の判定（75で上がり始め）</span></p>' +
+  const negN = neg.filter(x => x[1]).length;
+  S._turn = { stage, name: ST[stage][0], m: cur.m, g: cur.g, negN, close: lastClose, risk: ['通常', '注意', '高い', '深刻'][negN] };
+  return '<section class="card qcard" id="c-turn"><h2>底から反転までの位置' + qBtn() + '</h2><div class="tsteps">' + steps + '</div>' + checkBox + '<p><b>今は「' + ST[stage][0] + '」</b>：' + ST[stage][1] + '。底らしさ ' + Math.round(cur.g) + '%（1週間前 ' + Math.round(wkAgo.g) + '%）、中期の判定 ' + Math.round(cur.m) + '（1週間前 ' + Math.round(wkAgo.m) + '）。</p>' +
+    '<svg viewBox="0 0 ' + Wd + ' ' + Hh + '" class="chart turn-svg" data-pl="' + pl + '" data-pr="' + pr + '" data-w="' + Wd + '" data-pts="' + esc(JSON.stringify(H.map(x => [md(x.t), Math.round(x.c), Math.round(x.g), Math.round(x.m)]))) + '" role="img" aria-label="底らしさと中期の判定の毎日の変化">' + g + '<line class="tcur" x1="-10" x2="-10" y1="' + pt + '" y2="' + (Hh - pb) + '"/></svg><p class="tread">図を指で押すと、その日の値が出ます</p><p class="keys"><span><i class="k-tg"></i>底らしさ（値段が下がるほど上がる）</span><span><i class="k-tm"></i>中期の判定（75で上がり始め）</span></p>' +
     '<div class="xscroll"><table class="tbl sm"><thead><tr><th>日</th><th>BTC</th><th>底らしさ</th><th>中期</th></tr></thead><tbody>' + tbl + '</tbody></table></div>' +
     '<p class="sub">流れの見方：底らしさが上がる（底に近づく）→ 横ばいのまま中期の判定が上がり始める（反転の始まり）→ 中期が75に届く（上がり始め）。底らしさは値段が下がると上がり、戻ると下がるので、「底を付けた」の合図は中期の判定の方で見ます。</p></section>';
 }
@@ -1071,7 +1084,7 @@ function flowNowCard() { // 相場の中身：直近の上げ下げは何だっ�
   if (tot > 0) { liqTxt = (nd ? '下：' + usd(nd) + 'あたり（' + pc(nd / S.price - 1, 0) + '）' : '下：近くに目立った集まりなし') + '／' + (nu ? '上：' + usd(nu) + 'あたり（' + pc(nu / S.price - 1, 0) + '）' : '上：近くに目立った集まりなし');
     const dD = nd ? S.price / nd - 1 : Infinity, dU = nu ? nu / S.price - 1 : Infinity; liqDir = dD < dU ? '下の集まりの方が近い。一度ヒゲで下を試してから、上に向かうことがある' : dU < dD ? '上の集まりの方が近い。上に引っぱられやすい' : 'どちらも遠い';
     rows.push(['清算が残っていそうな所（推定）', liqTxt, liqDir, '直近7日に建玉が増えた時の値段に、10倍・20倍の賭けが入ったとして、まだ値段が届いていない清算の位置を集めたもの。上の分 ' + Math.round(wU / (wU + wD || 1) * 100) + '%・下の分 ' + Math.round(wD / (wU + wD || 1) * 100) + '%。正確な地図はCoinGlassの清算ヒートマップで']); }
-  return '<section class="card" id="c-flownow"><h2>相場の中身（買いか売りか・清算の方向）</h2><ul class="wh">' + rows.map(r => '<li class="ref"><b>' + esc(r[0]) + '</b><span class="num">' + esc(r[1]) + '</span><small><span class="em">' + esc(r[2]) + '</span>。' + esc(r[3]) + '</small></li>').join('') + '</ul>' +
+  return '<section class="card qcard" id="c-flownow"><h2>相場の中身（買いか売りか・清算の方向）' + qBtn() + '</h2><ul class="wh">' + rows.map(r => '<li class="ref"><b>' + esc(r[0]) + '</b><span class="num">' + esc(r[1]) + '</span><span class="vd">' + esc(r[2]) + '</span><small>' + esc(r[3]) + '</small></li>').join('') + '</ul>' +
     (p4On() ? '<p class="sub"><b>大事：</b>逃げる線は「朝9時の終値」です。清算の集まりまでヒゲで一瞬下げても、終値で $58,500 の上に戻れば、替える必要はありません（11/21も日中に$55,106まで下げて、終値では戻した）。</p>' : '') + '</section>';
 }
 function whereCard() { // 今どこ？：底値圏で一番大事な判断。いくつもの物差しを、6つのまとまりに分けて並べ、段階と「底までの見込み」を出す
@@ -1164,7 +1177,7 @@ function whereCard() { // 今どこ？：底値圏で一番大事な判断。い
   if (ok(w2now)) scen.push(['200週線×0.66（2022年型）', w2now * 0.66]);
   if (dd) { const pk = c.cur.peak; scen.push(['天井から' + dd.tgt + '（浅くなる傾向を延ばす）', pk * (1 + parseFloat(dd.tgt) / 100)]); }
   const sc2 = scen.filter(x => ok(x[1])).sort((a, b) => b[1] - a[1]);
-  return '<section class="card" id="c-where"><h2>今どこ？</h2><p class="phase-lab ' + phase[1] + '">' + phase[0] + '</p><p>' + phase[2] + '</p>' +
+  return '<section class="card qcard" id="c-where"><h2>今どこ？' + qBtn() + '</h2><p class="phase-lab ' + phase[1] + '">' + phase[0] + '</p><p>' + phase[2] + '</p>' +
     '<div class="near"><span>底の近さ（重みづけ）<br><small style="grid-column:auto">底らしさ（5つの指標）とは別の点数</small></span><b class="num">' + Math.round(near * 100) + '%</b><small>過去の底の日は 84%・100%・99%。この点数が80%以上だった日の71%は、底の前後90日以内でした。全部の物差しがそろうのを待つ必要はありません（過去の底の日も、そろっていない物差しがありました）</small></div>' +
     '<p class="sub">底の近さは「底の前後にいるか」を見る点数で、底を付けたかどうかは値動きの形（新しい安値が止まったか）で確かめます。底の時期の目安は、過去の傾向を延ばすと ' + md(nextLowT) + 'ごろ（今から約' + Math.max(0, Math.round((nextLowT - Date.now()) / DAY)) + '日）。重みは過去3回のサイクルから決めたので、当てはめすぎの心配はあります。</p>' +
     groups.filter(g => g.rows.length).map(g => '<h3 class="wh-g">' + esc(g.title) + '</h3>' + (g.note ? '<p class="sub" style="margin:0 0 4px">' + esc(g.note) + '</p>' : '') + '<ul class="wh">' + g.rows.map(x => '<li class="' + x.st + '"><b>' + esc(x.nm) + '</b><span class="num">' + esc(String(x.now)) + '</span><small>' + esc(x.why) + '</small></li>').join('') + '</ul>').join('') +
@@ -1217,7 +1230,7 @@ function councilCard() { // 大事な判断は、いつも5人（奇数）で意
   if (p4On()) D.splice(0, 1);
   const out = D.map(x => { const a = x.v.filter(v => v.side === 'A').reduce((t, v) => t + wOf(x, v), 0), tot = x.v.reduce((t, v) => t + wOf(x, v), 0), b = tot - a, win = a > b ? 'A' : 'B'; return Object.assign(x, { a, b, win }); });
   const qS = out.find(x => x.q === 'MSTR系かCOIN系か'), newC = qS && qS.win === 'A' ? 'MSTR' : 'COIN'; if (S.council !== newC) { S.council = newC; setTimeout(() => { S.plan = buildPlan(); S.hold = holdAll(); render(); }, 0); }
-  return '<section class="card" id="c-council"><h2>5人の会議</h2>' + (p4On() ? '<p class="sub" style="margin-top:0"><b>参考：あなたは11/23に、2倍で持ち、逃げる線（BTCの朝9時の終値 ' + usd(P4.stop) + '）で判断すると決めています。下の会議の結果より、その決まりを優先します。</b></p>' : '') + '<p class="sub" style="margin-top:0">大事な判断は、見る物差しの違う5人に意見を出させて、多い方に決めます。買い始めと1倍・2倍は、過去のデータで確かめた決まりを持つ「検証の人」を3票（合計7票）にしています。銘柄は1人1票です。どちらも奇数なので必ず決まります。</p>' +
+  return '<section class="card qcard" id="c-council"><h2>5人の会議' + qBtn() + '</h2>' + (p4On() ? '<p class="sub" style="margin-top:0"><b>参考：あなたは11/23に、2倍で持ち、逃げる線（BTCの朝9時の終値 ' + usd(P4.stop) + '）で判断すると決めています。下の会議の結果より、その決まりを優先します。</b></p>' : '') + '<p class="sub" style="margin-top:0">大事な判断は、見る物差しの違う5人に意見を出させて、多い方に決めます。買い始めと1倍・2倍は、過去のデータで確かめた決まりを持つ「検証の人」を3票（合計7票）にしています。銘柄は1人1票です。どちらも奇数なので必ず決まります。</p>' +
     out.map(x => '<div class="cq"><div class="row"><b>' + esc(x.q) + '</b><b class="' + (x.win === 'A' ? 'v-buy' : 'v-wait') + '">' + esc(x.win === 'A' ? x.A : x.B) + '（' + Math.max(x.a, x.b) + '対' + Math.min(x.a, x.b) + '）</b></div><details class="more-in"><summary>5人の意見</summary><ul class="cv">' + x.v.map(v => '<li class="' + (v.side === x.win ? 'win' : 'lose') + '"><b>' + esc(v.who) + '</b><span>' + esc(v.side === 'A' ? x.A : x.B) + (wOf(x, v) > 1 ? '（' + wOf(x, v) + '票）' : '') + '</span><small>' + esc(v.why) + '</small></li>').join('') + '</ul></details></div>').join('') +
     '<p class="sub">票の差が小さいときは、負けた側の心配も残っているということです。' + (p4On() ? '' : '「状況で選ぶ」設定のとき、新しく買う銘柄はこの会議の結果に従います（今日やることの指値も同じ銘柄）。') + '会議の結果は毎朝9時の確定データで出し直します。</p></section>';
 }
@@ -1930,7 +1943,8 @@ function viewJudge() {
   const stat = Object.keys(S.status).map(k => { const s = S.status[k]; return '<li class="' + (s.ok ? 'ok' : 'ng') + '"><b>' + s.name + '</b><span>' + esc(s.note || '') + '</span></li>'; }).join('');
   const warn = S.flags.filter(f => f.lv === 'warn'), info = S.flags.filter(f => f.lv !== 'warn');
   const fl = a => a.length ? '<ul class="flags">' + a.map(f => '<li class="f-' + f.lv + '"><b>' + f.src + '</b><span>' + esc(f.text) + '</span><i>' + lv[f.lv] + '</i></li>').join('') + '</ul>' : '';
-  return todoCard() + planAheadCard() + miniGrid() + turnCard() + flowNowCard() + whereCard() + councilCard() + todayCard() + fl(warn) + holdCards() + dirCard() + next7Card() +
+  const turnHtml = turnCard();
+  return stateBanner() + todoCard() + planAheadCard() + miniGrid() + turnHtml + flowNowCard() + whereCard() + councilCard() + todayCard() + fl(warn) + holdCards() + dirCard() + next7Card() +
     '<a class="to-chart" href="#chart">チャートと振り返り（4時間足・直近7日の答え合わせ・底の見込み・長期チャート・次の天井）→</a>' +
     (info.length ? '<details class="more"><summary>参考の注意（' + info.length + '件）</summary>' + fl(info) + '</details>' : '') +
     glossary() + '<p class="disc">（アプリの版：' + APP_VER + '）過去データの統計にもとづく目安で、将来の値動きを保証するものではありません。投資の判断はご自身の責任で行ってください。</p>';
@@ -2234,7 +2248,11 @@ function takeImport() { // リンクで渡された記録（#import=... / 控え
 }
 function route() { takeImport(); const t = (location.hash || '#judge').slice(1); S.tab = ['judge', 'chart', 'verify', 'flow', 'events', 'stocks'].includes(t) ? t : 'judge'; render(); window.scrollTo(0, 0); }
 document.addEventListener('click', e => {
+  const sv = e.target.closest && e.target.closest('.turn-svg');
+  if (sv) { const pts = JSON.parse(sv.dataset.pts), r = sv.getBoundingClientRect(), W = +sv.dataset.w, pl = +sv.dataset.pl, pr = +sv.dataset.pr, x = (e.clientX - r.left) / r.width * W, k = Math.max(0, Math.min(pts.length - 1, Math.round((x - pl) / (W - pl - pr) * (pts.length - 1)))), p = pts[k], cx = pl + k / (pts.length - 1) * (W - pl - pr);
+    const ln = sv.querySelector('.tcur'); ln.setAttribute('x1', cx); ln.setAttribute('x2', cx); const o = sv.parentNode.querySelector('.tread'); if (o) o.textContent = p[0] + '　BTC $' + p[1].toLocaleString('en-US') + '　底らしさ ' + p[2] + '%　中期 ' + p[3]; return; }
   const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.q) { const c = t.closest('.qcard'); if (c) { c.classList.toggle('qopen'); t.textContent = c.classList.contains('qopen') ? '×' : '?'; } return; }
   if (t.dataset.h) { S.sel = t.dataset.h; render(); }
   else if (t.dataset.range) { S.range = +t.dataset.range; render(); }
   else if (t.id === 'refresh' || t.id === 'retry') refreshAll();
