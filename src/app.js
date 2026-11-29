@@ -786,7 +786,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v119';
+const APP_VER = 'v120';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -1012,7 +1012,7 @@ function stateBanner() { // 判定タブの一番上：今の状態をひと目�
   const rc = ['r0', 'r1', 'r2', 'r3'][t.negN];
   return '<section class="banner"><div class="bn-main"><span class="bn-lab">今の状態</span><b class="bn-state s' + t.stage + '">' + esc(t.name) + '</b></div><div class="bn-row">' +
     '<span class="bn-chip"><i>中期</i><b>' + Math.round(t.m) + '</b><small>75で上がり始め</small></span>' +
-    '<span class="bn-chip ' + rc + '"><i>反転の否定</i><b>' + t.risk + '</b><small>合図 ' + t.negN + '／3</small></span>' +
+    '<span class="bn-chip ' + rc + '"><i>反転は崩れた？</i><b>' + t.risk + '</b><small>崩れる合図 ' + t.negN + '／3 点いた</small></span>' +
     (stop ? '<span class="bn-chip ' + (dist < 0 ? 'r3' : dist < 0.02 ? 'r2' : dist < 0.05 ? 'r1' : 'r0') + '"><i>逃げる線まで</i><b>' + pc(dist) + '</b><small>終値 ' + usd(c) + '</small></span>' : '') +
     '</div></section>';
 }
@@ -1046,7 +1046,7 @@ function turnCard() { // 底から反転までの位置：底らしさ（底の�
   const negBox = '<h3>反転が否定される合図</h3><ul class="wh">' + neg.map(x => '<li class="' + (x[1] ? 'ng' : 'ref') + '"><b>' + esc(x[0]) + '</b><span class="num">' + (x[1] ? '点いた' : 'まだ') + '</span><small>' + esc(x[2]) + '</small></li>').join('') + '</ul>';
   const checkBox = '<h3>反転のチェック（底の候補：' + md(bT) + 'の安値 ' + usd(d.l[li]) + '、今日で' + days + '日目）</h3><ul class="wh">' + chk + '</ul><p><b>' + verdict + '</b>。今の中期は ' + Math.round(mNow) + '、底の候補からの最高は ' + Math.round(maxSince) + '。</p>' + negBox;
   const negN = neg.filter(x => x[1]).length;
-  S._turn = { stage, name: ST[stage][0], m: cur.m, g: cur.g, negN, close: lastClose, risk: ['通常', '注意', '高い', '深刻'][negN] };
+  S._turn = { stage, name: ST[stage][0], m: cur.m, g: cur.g, negN, close: lastClose, risk: ['崩れていない', '少し怪しい', 'かなり怪しい', '反転は否定'][negN] };
   return '<section class="card qcard" id="c-turn"><h2>底から反転までの位置' + qBtn() + '</h2><div class="tsteps">' + steps + '</div>' + checkBox + '<p><b>今は「' + ST[stage][0] + '」</b>：' + ST[stage][1] + '。底らしさ ' + Math.round(cur.g) + '%（1週間前 ' + Math.round(wkAgo.g) + '%）、中期の判定 ' + Math.round(cur.m) + '（1週間前 ' + Math.round(wkAgo.m) + '）。</p>' +
     '<svg viewBox="0 0 ' + Wd + ' ' + Hh + '" class="chart turn-svg" data-pl="' + pl + '" data-pr="' + pr + '" data-w="' + Wd + '" data-pts="' + esc(JSON.stringify(H.map(x => [md(x.t), Math.round(x.c), Math.round(x.g), Math.round(x.m)]))) + '" role="img" aria-label="底らしさと中期の判定の毎日の変化">' + g + '<line class="tcur" x1="-10" x2="-10" y1="' + pt + '" y2="' + (Hh - pb) + '"/></svg><p class="tread">図を指で押すと、その日の値が出ます</p><p class="keys"><span><i class="k-tg"></i>底らしさ（値段が下がるほど上がる）</span><span><i class="k-tm"></i>中期の判定（75で上がり始め）</span></p>' +
     '<div class="xscroll"><table class="tbl sm"><thead><tr><th>日</th><th>BTC</th><th>底らしさ</th><th>中期</th></tr></thead><tbody>' + tbl + '</tbody></table></div>' +
