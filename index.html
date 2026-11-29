@@ -217,6 +217,28 @@ details.card summary{font-weight:700;cursor:pointer}details.card p{font-size:13.
 .wh li .vd{display:block;font-weight:700;font-size:13px;margin-top:1px}
 .bn-top{display:flex;justify-content:space-between;align-items:flex-end;gap:8px}.bn-btc{text-align:right}.bn-spark{width:110px;height:28px;display:block}.bn-spark polyline{stroke:var(--brass);stroke-width:1.8}.bn-tot{margin:6px 0 0;font-size:13px;color:var(--muted)}.bn-tot b{color:var(--ink);font-size:16px;margin-left:4px}
 .fold{margin:12px 0;border:1px solid var(--line);border-radius:10px;background:var(--card)}.fold>summary{list-style:none;padding:14px 16px;cursor:pointer;display:block}.fold>summary::-webkit-details-marker{display:none}.fold>summary b{display:block;font-size:16px}.fold>summary small{display:block;color:var(--muted);font-size:12px;margin-top:2px}.fold>summary:after{content:'開く ▾';float:right;margin-top:-30px;font-size:12px;color:var(--muted)}.fold[open]>summary:after{content:'閉じる ▴'}.fold[open]{padding-bottom:4px}.fold .card{margin-left:6px;margin-right:6px}
+/* スマホで読みやすく（2026-11-29）：横幅を広く使う、字下げと箱の二重を減らす、文字は小さくしすぎない、押す所は大きく */
+main{padding:12px 10px 8px}
+.card{border-radius:10px;padding:14px 14px;margin:0 0 12px}
+h2{font-size:17px;line-height:1.4}
+h3{font-size:15px;margin:16px 0 6px}
+.sub{font-size:13.5px;line-height:1.7}
+.todo ol{list-style:none;margin:8px 0 0;padding:0;counter-reset:td;font-size:15.5px;line-height:1.6}
+.todo ol>li{counter-increment:td;position:relative;padding:12px 0 12px 30px;border-bottom:1px solid var(--line)}
+.todo ol>li:last-child{border-bottom:0}
+.todo ol>li::before{content:counter(td);position:absolute;left:0;top:13px;width:21px;height:21px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:12px;line-height:21px;text-align:center;font-weight:700}
+.todo ol>li.t-info::before{background:var(--line);color:var(--ink)}
+.todo .ord{list-style:none;margin:8px 0 0;padding:0 0 0 10px;border-left:2px solid var(--line);background:none!important;font-size:14px;line-height:1.6}
+.todo .ord li{padding:2px 0;background:none!important}
+.todo .btn,.card .btn.small{display:block;width:100%;min-height:46px;margin-top:10px;font-size:15px;border-radius:8px}
+.wh li{font-size:14.5px;padding:10px 0 10px 18px}
+.wh li .num{font-size:15.5px;font-weight:700}
+.wh small{font-size:13px;line-height:1.6}
+.tbl{font-size:14px}
+.tbl th,.tbl td{padding:9px 4px}
+.bn-chip i{font-size:12px}.bn-chip small{font-size:11.5px;line-height:1.4}
+@media (max-width:370px){.bn-row{grid-template-columns:1fr 1fr}}
+.fold>summary{padding:16px}
 </style>
 </head>
 <body>
@@ -1522,7 +1544,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v121';
+const APP_VER = 'v122';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
