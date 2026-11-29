@@ -786,7 +786,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v120';
+const APP_VER = 'v121';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -1010,7 +1010,11 @@ function stateBanner() { // 判定タブの一番上：今の状態をひと目�
   const t = S._turn; if (!t || !S.d) return '';
   const c = S.d.c[S.d.c.length - 1], stop = p4On() ? P4.stop : null, dist = stop ? c / stop - 1 : NaN;
   const rc = ['r0', 'r1', 'r2', 'r3'][t.negN];
-  return '<section class="banner"><div class="bn-main"><span class="bn-lab">今の状態</span><b class="bn-state s' + t.stage + '">' + esc(t.name) + '</b></div><div class="bn-row">' +
+  let tot = 0, ok2 = true; (LS.get('pos', []) || []).forEach(p => { const px = priceNow(p.sym); if (ok(px)) tot += px * p.qty; else ok2 = false; }); const cash = budget().cash || 0; tot += cash;
+  const cl = Array.from(S.d.c).slice(-30), mn = Math.min(...cl), mx = Math.max(...cl), sp = cl.map((v, i) => (i / 29 * 120).toFixed(1) + ',' + (28 - (v - mn) / (mx - mn || 1) * 26).toFixed(1)).join(' ');
+  const spark = '<svg viewBox="0 0 120 30" class="bn-spark" aria-label="BTCの30日"><polyline fill="none" points="' + sp + '"/></svg>';
+  return '<section class="banner"><div class="bn-top"><div class="bn-main"><span class="bn-lab">今の状態</span><b class="bn-state s' + t.stage + '">' + esc(t.name) + '</b></div><div class="bn-btc"><span class="bn-lab">BTC 30日</span>' + spark + '</div></div>' +
+    (tot > 1 && ok2 ? '<p class="bn-tot">持ち物の合計 <b>' + usd(tot) + '</b></p>' : '') + '<div class="bn-row">' +
     '<span class="bn-chip"><i>中期</i><b>' + Math.round(t.m) + '</b><small>75で上がり始め</small></span>' +
     '<span class="bn-chip ' + rc + '"><i>反転は崩れた？</i><b>' + t.risk + '</b><small>崩れる合図 ' + t.negN + '／3 点いた</small></span>' +
     (stop ? '<span class="bn-chip ' + (dist < 0 ? 'r3' : dist < 0.02 ? 'r2' : dist < 0.05 ? 'r1' : 'r0') + '"><i>逃げる線まで</i><b>' + pc(dist) + '</b><small>終値 ' + usd(c) + '</small></span>' : '') +
@@ -1944,7 +1948,10 @@ function viewJudge() {
   const warn = S.flags.filter(f => f.lv === 'warn'), info = S.flags.filter(f => f.lv !== 'warn');
   const fl = a => a.length ? '<ul class="flags">' + a.map(f => '<li class="f-' + f.lv + '"><b>' + f.src + '</b><span>' + esc(f.text) + '</span><i>' + lv[f.lv] + '</i></li>').join('') + '</ul>' : '';
   const turnHtml = turnCard();
-  return stateBanner() + todoCard() + planAheadCard() + miniGrid() + turnHtml + flowNowCard() + whereCard() + councilCard() + todayCard() + fl(warn) + holdCards() + dirCard() + next7Card() +
+  const fold = (t, sub, html) => html ? '<details class="fold"><summary><b>' + t + '</b><small>' + sub + '</small></summary>' + html + '</details>' : '';
+  return stateBanner() + todoCard() + holdCards() + turnHtml +
+    fold('相場の中身と見通し', '買いか売りか・清算・この先7日・札', flowNowCard() + dirCard() + next7Card() + miniGrid()) +
+    fold('根拠と予定', '今どこ？・5人の会議・結論・これからの予定', whereCard() + councilCard() + todayCard() + fl(warn) + planAheadCard()) +
     '<a class="to-chart" href="#chart">チャートと振り返り（4時間足・直近7日の答え合わせ・底の見込み・長期チャート・次の天井）→</a>' +
     (info.length ? '<details class="more"><summary>参考の注意（' + info.length + '件）</summary>' + fl(info) + '</details>' : '') +
     glossary() + '<p class="disc">（アプリの版：' + APP_VER + '）過去データの統計にもとづく目安で、将来の値動きを保証するものではありません。投資の判断はご自身の責任で行ってください。</p>';
