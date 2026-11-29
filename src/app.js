@@ -173,6 +173,18 @@ async function loadOnchain() { // 恐怖と強欲指数・MVRV・ハッシュレ
   return j;
 }
 async function loadRepoJson(name) { return await jget('data/' + name + '?t=' + Math.floor(Date.now() / 36e5), 20000); }
+async function loadFxLive() { // ドル円をその場で（Coinbaseの為替のレート、ブラウザから直接読める）
+  const j = await jget('https://api.coinbase.com/v2/exchange-rates?currency=USD', 8000), r = j && j.data && j.data.rates && +j.data.rates.JPY;
+  if (!(r > 50)) throw new Error('取得できません'); return { px: r, t: Date.now() };
+}
+async function loadTdLive() { // 米国株の今の値段（Twelve Dataの無料キーがある時だけ）。無料枠を使いすぎないよう、10分は同じ値を使う
+  if (!S.cfg.tdKey) return null;
+  const c = LS.get('tdp', null); if (c && Date.now() - c.t < 10 * 60e3 && c.key === S.cfg.tdKey) return c.v;
+  const j = await jget('https://api.twelvedata.com/price?symbol=MSTU,CONL,ASST,MSTR,COIN&apikey=' + encodeURIComponent(S.cfg.tdKey), 12000), v = {};
+  Object.keys(j || {}).forEach(k => { const p = j[k] && +j[k].price; if (p > 0) v[k] = { px: p, t: Date.now() }; });
+  if (!Object.keys(v).length) throw new Error((j && j.message) || '取得できません'); LS.set('tdp', { t: Date.now(), key: S.cfg.tdKey, v }); return v;
+}
+function tdLiveOf(sym) { const x = S.tdLive && S.tdLive[sym]; return x && Date.now() - x.t < 30 * 60e3 ? x : null; }
 async function loadLiveStocks() { // MSTR・COINのトークン化株式（24時間取引）。米国株の値段にほぼ連動し、ブラウザから直接読める
   const out = {};
   await Promise.all([['MSTR', 'MSTRX_USDT'], ['COIN', 'COINX_USDT']].map(async ([sym, pair]) => {
@@ -622,7 +634,8 @@ function usTradingDays(from, n) { // from（ミリ秒）から数えて n 営業
   let t = from, k = 0; while (k < n) { t += DAY; const d = new Date(t - 5 * 36e5), w = d.getUTCDay(), key = d.toISOString().slice(0, 10); if (w !== 0 && w !== 6 && US_CLOSED.indexOf(key) < 0) k++; } return t;
 }
 function liveOf(und) { const l = S.live && S.live[und]; return l && Date.now() - l.t < 20 * 60e3 ? l : null; }
-function priceNow(sym) { // 今の値段：リアルタイムが取れていればそれ、なければBTCからの換算
+function priceNow(sym) { // 今の値段：米国株の今の値段（Twelve Data）＞トークン化株式とBTCからの換算
+  const tl = tdLiveOf(sym); if (tl) return tl.px;
   const und = ETF[sym] ? ETF[sym].und : sym, an = S.stocks[und] && S.stocks[und].an; if (!an) return NaN; const lv = liveOf(und);
   const u = lv ? lv.px : stockAt(an, S.price); if (sym === und) return u;
   const e = ETF[sym], ec = etfAt(sym, an.btcAt); return ok(ec) ? ec * (1 + e.L * (u / an.px - 1)) : NaN;
@@ -1006,7 +1019,7 @@ function nasdaqWeekly() { // ナスダックの週足（各週の最後の終値
   return { d: W[n - 1][0], rsi, cci };
 }
 function qBtn() { return '<button class="qbtn" data-q="1" aria-label="説明を開く">?</button>'; }
-function fxJPY() { const q = S.q && S.q['JPY=X']; return q && ok(q.px) && q.px > 50 ? q.px : NaN; }
+function fxJPY() { if (S.fxLive && Date.now() - S.fxLive.t < 60 * 60e3) return S.fxLive.px; const q = S.q && S.q['JPY=X']; return q && ok(q.px) && q.px > 50 ? q.px : NaN; }
 function yen(usdV) { const r = fxJPY(); if (!ok(r) || !ok(usdV)) return ''; const v = usdV * r, a = Math.abs(v); return (v < 0 ? '-' : '') + (a >= 1e8 ? (a / 1e8).toFixed(2) + '億円' : a >= 1e4 ? Math.round(a / 1e4).toLocaleString('ja-JP') + '万円' : Math.round(a).toLocaleString('ja-JP') + '円'); }
 function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状態・中期のメーター・逃げる線までの棒・持ち物。下に反転のチェックの進み具合
   const t = S._turn; if (!t || !S.d) return '';
@@ -1028,7 +1041,7 @@ function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状
   // 4. 持ち物とBTC 30日
   // 4. 持ち物：合計・損益・今日の増減・中身の割合（線ではなく、数字と割合の帯で）
   const items = []; (LS.get('pos', []) || []).forEach(p => { const px = priceNow(p.sym), q = S.q && S.q[p.sym]; if (ok(px)) items.push({ sym: p.sym, v: px * p.qty, cost: p.cost * p.qty, d: q && ok(q.reg) && q.reg > 0 ? (px - q.reg) * p.qty : NaN }); });
-  if (p4On() && S.q && S.q.ASST && ok(S.q.ASST.px)) { const q = S.q.ASST; items.push({ sym: 'ASST', v: q.px * P4.asst.q, cost: P4.asst.c * P4.asst.q, d: ok(q.reg) ? (q.px - q.reg) * P4.asst.q : NaN }); }
+  if (p4On() && S.q && S.q.ASST && ok(S.q.ASST.px)) { const q0 = S.q.ASST, tl = tdLiveOf('ASST'), q = tl ? Object.assign({}, q0, { px: tl.px }) : q0; items.push({ sym: 'ASST', v: q.px * P4.asst.q, cost: P4.asst.c * P4.asst.q, d: ok(q.reg) ? (q.px - q.reg) * P4.asst.q : NaN }); }
   const cashV = budget().cash || 0, V = items.reduce((a, x) => a + x.v, 0) + cashV, Cst = items.reduce((a, x) => a + x.cost, 0), pl = V - cashV - Cst, dd = items.every(x => ok(x.d)) ? items.reduce((a, x) => a + x.d, 0) : NaN;
   const COL = { MSTU: '#0f766e', CONL: '#b45309', ASST: '#6d28d9', MSTR: '#14b8a6', COIN: '#f59e0b', MSTZ: '#64748b' };
   const seg = items.sort((a, b) => b.v - a.v).map(x => '<i style="width:' + (x.v / V * 100).toFixed(1) + '%;background:' + (COL[x.sym] || '#64748b') + '"></i>').join('');
@@ -1497,6 +1510,8 @@ async function refreshAll() {
     S.status.agg = { ok: !miss.length, name: '建玉の合算', note: got.join('・') + (miss.length ? '（' + miss.join('・') + ' は取得できず）' : '') };
   }));
   tasks.push(loadOnchain().then(v => { S.oc = v; S.status.oc = { ok: true, name: 'オンチェーン・恐怖指数', note: 'MVRV・マイナー収入・ハッシュレート・恐怖と強欲指数' }; }, () => { S.oc = null; S.status.oc = { ok: false, name: 'オンチェーン・恐怖指数', note: '取得できません。底らしさの一部が出ません' }; }));
+  tasks.push(loadFxLive().then(v => { S.fxLive = v; }, () => { S.fxLive = null; }));
+  tasks.push(loadTdLive().then(v => { S.tdLive = v; if (v) S.status.td = { ok: true, name: '米国株の今の値段（Twelve Data）', note: 'MSTU・CONL・ASST・MSTR・COIN。10分ごとに取り直し' }; }, e => { S.tdLive = null; if (S.cfg.tdKey) S.status.td = { ok: false, name: '米国株の今の値段（Twelve Data）', note: '取得できません：' + e.message }; }));
   tasks.push(loadLiveStocks().then(v => { S.live = v; S.status.live = { ok: true, name: '株価（リアルタイム）', note: 'MSTR・COINのトークン化株式（Gate、24時間）。MSTU・CONLはその動きの2倍で換算。指値の計算の基準は、米国の実際の最新の株価（取引時間外も含む、1時間ごと）' }; }, () => { S.live = null; S.status.live = { ok: false, name: '株価（リアルタイム）', note: '取得できません。BTCからの換算で表示します' }; }));
   tasks.push(loadRepoJson('nasdaq.json').then(v => { S.nas = v && v.rows ? v.rows : null; }, () => { S.nas = null; }));
   tasks.push(loadRepoJson('lines.json?v=' + Math.floor(Date.now() / 6e5)).then(v => { if (v && v.lines) v.lines = v.lines.filter(l => l.kind !== 'round'); S.lines = v; }, () => { S.lines = null; }));
@@ -2251,7 +2266,7 @@ function viewStocks() {
 
   if (!have.length && !['MSTR', 'COIN'].some(s => S.stocks[s])) h += '<section class="card"><p class="muted">株価を読み込んでいます…</p></section>';
   if (S.stkSrc) h += '<p class="sub">株価：' + esc(S.stkSrc) + '。米国市場の終値を、取引終了後に毎日取り込んでいます。</p>';
-  h += '<section class="card"><h2>設定</h2><div class="form"> <details><summary class="sub">予備の株価データ（通常は不要）</summary><label>Twelve Data のAPIキー<input id="td-key" type="text" autocomplete="off" value="' + esc(S.cfg.tdKey || '') + '" placeholder="キーを貼り付け"></label></details><label>BTCの価格データ<select id="src"><option value="auto"' + (S.cfg.src !== 'bitstamp' ? ' selected' : '') + '>Binance（2017年〜、出来高が大きい）</option><option value="bitstamp"' + (S.cfg.src === 'bitstamp' ? ' selected' : '') + '>Bitstamp（2014年〜、検証期間が長い）</option></select></label><button class="btn" id="cfg-save">設定を保存して更新する</button><button class="btn ghost" id="cfg-reset">保存データをすべて消す</button></div><p class="sub">設定・判定の記録・追加したイベントは、このブラウザの中だけに保存されます。</p></section>' +
+  h += '<section class="card"><h2>設定</h2><div class="form"> <details><summary class="sub">米国株の今の値段（Twelve Dataの無料キーを入れると、10分ごとに実際の値段）</summary><label>Twelve Data のAPIキー<input id="td-key" type="text" autocomplete="off" value="' + esc(S.cfg.tdKey || '') + '" placeholder="キーを貼り付け"></label></details><label>BTCの価格データ<select id="src"><option value="auto"' + (S.cfg.src !== 'bitstamp' ? ' selected' : '') + '>Binance（2017年〜、出来高が大きい）</option><option value="bitstamp"' + (S.cfg.src === 'bitstamp' ? ' selected' : '') + '>Bitstamp（2014年〜、検証期間が長い）</option></select></label><button class="btn" id="cfg-save">設定を保存して更新する</button><button class="btn ghost" id="cfg-reset">保存データをすべて消す</button></div><p class="sub">設定・判定の記録・追加したイベントは、このブラウザの中だけに保存されます。</p></section>' +
     '<section class="card"><h2>記録の控え</h2><p>買った玉・現金・設定・追加した予定・判定の記録を、リンク1つに控えます。ブラウザのデータが消えても、このリンクを開けば戻せます。</p><button class="btn ghost" id="bk-make">控えのリンクを作る</button>' + (S.bkLink ? '<textarea id="bk-out" readonly style="width:100%;height:90px;margin-top:8px;font:12px monospace">' + esc(S.bkLink) + '</textarea><p class="sub">' + (S.bkCopied ? 'コピーしました。メモアプリなどに貼って保存してください。' : '長押しでコピーして、メモアプリなどに保存してください。') + '記録を足したら、作り直してください。</p>' : '') + '</section>' +
     '<section class="card"><h2>通知</h2><p>アプリを閉じていても、大事な合図（買い下がり開始、確認買い、2倍の乗り換え、安値割れ、サイクルの切り替わり、重要な発表の2日前）をスマホに通知します。毎朝9時すぎに、確定した日足で判定します。</p><ol class="steps"><li>Google Playで「ntfy」アプリを入れる</li><li>アプリの「＋」から、チャットで伝えたトピック名を入れて登録する（このページには載せていません）</li></ol><p class="sub">トピック名を知っている端末にしか届きません。名前は推測できない長さにしてあり、GitHubの非公開の設定に保存しています。他の人に教えないでください。通知には、あなたの玉や現金の情報は含まれません（市場全体の合図だけです）。玉ごとの撤退ラインは、アプリを開いたときにアラームで出ます。</p></section>';
   return h;
