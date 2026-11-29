@@ -261,6 +261,7 @@ h3{font-size:15px;margin:16px 0 6px}
 .mix{display:flex;width:100%;height:12px;border-radius:6px;overflow:hidden;margin-top:8px;background:var(--line)}.mix i{display:block;height:100%}
 .lgs{display:flex;flex-direction:column;gap:3px;margin-top:8px;width:100%}.lg{display:flex;align-items:baseline;gap:6px;font-size:14px}.lg>i{width:10px;height:10px;border-radius:3px;display:inline-block;flex:none;align-self:center}.lg b{margin-left:auto}.lg small{color:var(--muted);font-size:12px;min-width:86px;text-align:right}
 .yen{font-size:14px;color:var(--muted);font-weight:700}.lg small{min-width:120px}
+.lgr{display:block;padding:4px 0;border-bottom:1px solid var(--line)}.lgr:last-child{border-bottom:0}.lgp{display:block;font-size:12.5px;color:var(--muted);margin-left:16px}.lgp b{color:var(--ink)}.lgp em{font-style:normal;font-size:11px;margin-left:6px;padding:1px 5px;border-radius:4px}.lgp em.lv1{background:#ccfbf1;color:#0f766e}.lgp em.lv0{background:var(--line);color:var(--muted)}
 </style>
 </head>
 <body>
@@ -1579,7 +1580,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v126';
+const APP_VER = 'v127';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -1820,12 +1821,13 @@ function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状
   if (!tile3) { const gp = Math.round(t.g); tile3 = '<div class="tile"><span class="tag tg3">03</span><span class="tl">底らしさ</span><b class="tv num">' + gp + '%</b><div class="gbar"><i style="width:' + gp + '%"></i></div><small class="ts">70%以上で底の水準</small></div>'; }
   // 4. 持ち物とBTC 30日
   // 4. 持ち物：合計・損益・今日の増減・中身の割合（線ではなく、数字と割合の帯で）
-  const items = []; (LS.get('pos', []) || []).forEach(p => { const px = priceNow(p.sym), q = S.q && S.q[p.sym]; if (ok(px)) items.push({ sym: p.sym, v: px * p.qty, cost: p.cost * p.qty, d: q && ok(q.reg) && q.reg > 0 ? (px - q.reg) * p.qty : NaN }); });
-  if (p4On() && S.q && S.q.ASST && ok(S.q.ASST.px)) { const q0 = S.q.ASST, tl = tdLiveOf('ASST'), q = tl ? Object.assign({}, q0, { px: tl.px }) : q0; items.push({ sym: 'ASST', v: q.px * P4.asst.q, cost: P4.asst.c * P4.asst.q, d: ok(q.reg) ? (q.px - q.reg) * P4.asst.q : NaN }); }
+  const items = []; (LS.get('pos', []) || []).forEach(p => { const px = priceNow(p.sym), q = S.q && S.q[p.sym]; if (ok(px)) items.push({ sym: p.sym, px, qty: p.qty, live: !!tdLiveOf(p.sym), v: px * p.qty, cost: p.cost * p.qty, d: q && ok(q.reg) && q.reg > 0 ? (px - q.reg) * p.qty : NaN }); });
+  if (p4On() && S.q && S.q.ASST && ok(S.q.ASST.px)) { const q0 = S.q.ASST, tl = tdLiveOf('ASST'), q = tl ? Object.assign({}, q0, { px: tl.px }) : q0; items.push({ sym: 'ASST', px: q.px, qty: P4.asst.q, live: !!tl, v: q.px * P4.asst.q, cost: P4.asst.c * P4.asst.q, d: ok(q.reg) ? (q.px - q.reg) * P4.asst.q : NaN }); }
   const cashV = budget().cash || 0, V = items.reduce((a, x) => a + x.v, 0) + cashV, Cst = items.reduce((a, x) => a + x.cost, 0), pl = V - cashV - Cst, dd = items.every(x => ok(x.d)) ? items.reduce((a, x) => a + x.d, 0) : NaN;
   const COL = { MSTU: '#0f766e', CONL: '#b45309', ASST: '#6d28d9', MSTR: '#14b8a6', COIN: '#f59e0b', MSTZ: '#64748b' };
   const seg = items.sort((a, b) => b.v - a.v).map(x => '<i style="width:' + (x.v / V * 100).toFixed(1) + '%;background:' + (COL[x.sym] || '#64748b') + '"></i>').join('');
-  const leg = items.map(x => '<span class="lg"><i style="background:' + (COL[x.sym] || '#64748b') + '"></i>' + x.sym + ' <b class="num">' + usd(x.v) + '</b> <small>' + (yen(x.v) ? yen(x.v) + '・' : '') + '' + Math.round(x.v / V * 100) + '%・' + pc(x.v / x.cost - 1, 0) + '</small></span>').join('');
+  const p2 = v => v < 10 ? v.toFixed(3) : v.toFixed(2);
+  const leg = items.map(x => '<div class="lgr"><span class="lg"><i style="background:' + (COL[x.sym] || '#64748b') + '"></i>' + x.sym + ' <b class="num">' + usd(x.v) + '</b> <small>' + (yen(x.v) ? yen(x.v) + '・' : '') + Math.round(x.v / V * 100) + '%・' + pc(x.v / x.cost - 1, 0) + '</small></span><span class="lgp num">' + x.qty.toLocaleString('en-US') + '株 × <b>$' + p2(x.px) + '</b>（買値 $' + p2(x.cost / x.qty) + '）<em class="' + (x.live ? 'lv1' : 'lv0') + '">' + (x.live ? '実際の値段' : '目安（換算）') + '</em></span></div>').join('');
   const tile4 = items.length ? '<div class="tile wide"><span class="tag tg4">04</span><span class="tl">持ち物</span><div class="pv"><b class="tv num">' + usd(V) + '</b><span class="yen">' + yen(V) + '</span></div><div class="pv"><span class="pl num ' + (pl >= 0 ? 'pos' : 'neg') + '">' + (pl >= 0 ? '+' : '-') + usd(Math.abs(pl)) + (yen(pl) ? '・' + yen(pl) : '') + '（' + pc(pl / Cst) + '）</span></div>' +
     (ok(dd) ? '<small class="pday">米国の前の引けから ' + (dd >= 0 ? '+' : '-') + usd(Math.abs(dd)) + (yen(dd) ? '（' + yen(dd) + '）' : '') + '</small>' : '') + '<div class="mix">' + seg + '</div><div class="lgs">' + leg + '</div><small class="ts">損益は買値から。値段は今の目安（MSTR・COINは24時間取引のトークン化株式、2倍は米国の最新の値段から換算）' + (ok(fxJPY()) ? '。1ドル' + fxJPY().toFixed(1) + '円' : '') + '。正確な値段はmoomooで</small></div>' : '';
   // 反転のチェックの進み具合
