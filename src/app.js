@@ -786,7 +786,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v122';
+const APP_VER = 'v123';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -1006,6 +1006,30 @@ function nasdaqWeekly() { // ナスダックの週足（各週の最後の終値
   return { d: W[n - 1][0], rsi, cci };
 }
 function qBtn() { return '<button class="qbtn" data-q="1" aria-label="説明を開く">?</button>'; }
+function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状態・中期のメーター・逃げる線までの棒・持ち物。下に反転のチェックの進み具合
+  const t = S._turn; if (!t || !S.d) return '';
+  const c = S.d.c[S.d.c.length - 1], stop = p4On() ? P4.stop : null, dist = stop ? c / stop - 1 : NaN;
+  let tot = 0, ok2 = true; (LS.get('pos', []) || []).forEach(p => { const px = priceNow(p.sym); if (ok(px)) tot += px * p.qty; else ok2 = false; }); tot += budget().cash || 0;
+  const cl = Array.from(S.d.c).slice(-30), mn = Math.min(...cl), mx = Math.max(...cl), sp = cl.map((v, i) => (i / 29 * 140).toFixed(1) + ',' + (30 - (v - mn) / (mx - mn || 1) * 28).toFixed(1)).join(' ');
+  // 1. 今の状態：4段階の点
+  const dots = t.names.map((nm, k) => '<i class="bd' + (k < t.stage ? ' done' : k === t.stage ? ' now' : '') + '"></i>').join('');
+  const tile1 = '<div class="tile"><span class="tag tg1">01</span><span class="tl">今の状態</span><b class="tv s' + t.stage + '">' + esc(t.name) + '</b><div class="bdots">' + dots + '</div><small class="ts">' + (t.stage + 1) + '／4 段階</small></div>';
+  // 2. 中期のメーター（0〜100、75に印）
+  const R = 30, C = 2 * Math.PI * R, v = Math.max(0, Math.min(100, t.m)), ang = 0.75 * 2 * Math.PI - Math.PI / 2, mxp = 40 + R * Math.cos(ang), myp = 40 + R * Math.sin(ang);
+  const ring = '<svg viewBox="0 0 80 80" class="ring"><circle cx="40" cy="40" r="' + R + '" class="rg-bg"/><circle cx="40" cy="40" r="' + R + '" class="rg-fg' + (v >= 75 ? ' hi' : '') + '" stroke-dasharray="' + (C * v / 100).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 40 40)"/><circle cx="' + mxp.toFixed(1) + '" cy="' + myp.toFixed(1) + '" r="3.2" class="rg-mk"/><text x="40" y="46" text-anchor="middle" class="rg-n">' + Math.round(v) + '</text></svg>';
+  const tile2 = '<div class="tile"><span class="tag tg2">02</span><span class="tl">中期の判定</span>' + ring + '<small class="ts">● の75で上がり始め</small></div>';
+  // 3. 逃げる線まで：-5%〜+10%の棒
+  let tile3 = '';
+  if (stop) { const lo = -0.05, hi = 0.10, x = Math.max(0, Math.min(1, (dist - lo) / (hi - lo))) * 100, z = (0 - lo) / (hi - lo) * 100;
+    tile3 = '<div class="tile"><span class="tag tg3">03</span><span class="tl">逃げる線まで</span><b class="tv num ' + (dist < 0 ? 'neg' : dist < 0.02 ? 'warn' : 'pos') + '">' + pc(dist) + '</b><div class="sbar"><i class="sz" style="left:' + z.toFixed(1) + '%"></i><i class="sm" style="left:' + x.toFixed(1) + '%"></i></div><small class="ts">線 ' + usd(stop) + '・終値 ' + usd(c) + '</small></div>'; }
+  if (!tile3) { const gp = Math.round(t.g); tile3 = '<div class="tile"><span class="tag tg3">03</span><span class="tl">底らしさ</span><b class="tv num">' + gp + '%</b><div class="gbar"><i style="width:' + gp + '%"></i></div><small class="ts">70%以上で底の水準</small></div>'; }
+  // 4. 持ち物とBTC 30日
+  const tile4 = '<div class="tile"><span class="tag tg4">04</span><span class="tl">持ち物</span><b class="tv num">' + (tot > 1 && ok2 ? usd(tot) : '—') + '</b><svg viewBox="0 0 140 32" class="bsp"><polyline fill="none" points="' + sp + '"/></svg><small class="ts">BTC 30日</small></div>';
+  // 反転のチェックの進み具合
+  const ck = [20, 50, 75].map(n => '<span class="ck' + (t.maxSince >= n ? ' on' : '') + '"><i></i>中期' + n + '</span>').join('<b class="ckl"></b>');
+  const pipe = '<div class="tile wide"><span class="tag tg5">05</span><span class="tl">反転のチェック</span><div class="ckrow">' + ck + '</div><small class="ts">崩れる合図 ' + t.negN + '／3 点いた（' + t.risk + '）・底の候補から' + t.days + '日目</small></div>';
+  return '<section class="bento">' + tile1 + tile2 + (tile3 || '') + tile4 + pipe + '</section>';
+}
 function stateBanner() { // 判定タブの一番上：今の状態をひと目で（4段階・反転の否定の危険度・逃げる線までの距離）
   const t = S._turn; if (!t || !S.d) return '';
   const c = S.d.c[S.d.c.length - 1], stop = p4On() ? P4.stop : null, dist = stop ? c / stop - 1 : NaN;
@@ -1050,7 +1074,7 @@ function turnCard() { // 底から反転までの位置：底らしさ（底の�
   const negBox = '<h3>反転が否定される合図</h3><ul class="wh">' + neg.map(x => '<li class="' + (x[1] ? 'ng' : 'ref') + '"><b>' + esc(x[0]) + '</b><span class="num">' + (x[1] ? '点いた' : 'まだ') + '</span><small>' + esc(x[2]) + '</small></li>').join('') + '</ul>';
   const checkBox = '<h3>反転のチェック（底の候補：' + md(bT) + 'の安値 ' + usd(d.l[li]) + '、今日で' + days + '日目）</h3><ul class="wh">' + chk + '</ul><p><b>' + verdict + '</b>。今の中期は ' + Math.round(mNow) + '、底の候補からの最高は ' + Math.round(maxSince) + '。</p>' + negBox;
   const negN = neg.filter(x => x[1]).length;
-  S._turn = { stage, name: ST[stage][0], m: cur.m, g: cur.g, negN, close: lastClose, risk: ['崩れていない', '少し怪しい', 'かなり怪しい', '反転は否定'][negN] };
+  S._turn = { stage, names: ST.map(x => x[0]), maxSince, days, name: ST[stage][0], m: cur.m, g: cur.g, negN, close: lastClose, risk: ['崩れていない', '少し怪しい', 'かなり怪しい', '反転は否定'][negN] };
   return '<section class="card qcard" id="c-turn"><h2>底から反転までの位置' + qBtn() + '</h2><div class="tsteps">' + steps + '</div>' + checkBox + '<p><b>今は「' + ST[stage][0] + '」</b>：' + ST[stage][1] + '。底らしさ ' + Math.round(cur.g) + '%（1週間前 ' + Math.round(wkAgo.g) + '%）、中期の判定 ' + Math.round(cur.m) + '（1週間前 ' + Math.round(wkAgo.m) + '）。</p>' +
     '<svg viewBox="0 0 ' + Wd + ' ' + Hh + '" class="chart turn-svg" data-pl="' + pl + '" data-pr="' + pr + '" data-w="' + Wd + '" data-pts="' + esc(JSON.stringify(H.map(x => [md(x.t), Math.round(x.c), Math.round(x.g), Math.round(x.m)]))) + '" role="img" aria-label="底らしさと中期の判定の毎日の変化">' + g + '<line class="tcur" x1="-10" x2="-10" y1="' + pt + '" y2="' + (Hh - pb) + '"/></svg><p class="tread">図を指で押すと、その日の値が出ます</p><p class="keys"><span><i class="k-tg"></i>底らしさ（値段が下がるほど上がる）</span><span><i class="k-tm"></i>中期の判定（75で上がり始め）</span></p>' +
     '<div class="xscroll"><table class="tbl sm"><thead><tr><th>日</th><th>BTC</th><th>底らしさ</th><th>中期</th></tr></thead><tbody>' + tbl + '</tbody></table></div>' +
@@ -1949,12 +1973,12 @@ function viewJudge() {
   const fl = a => a.length ? '<ul class="flags">' + a.map(f => '<li class="f-' + f.lv + '"><b>' + f.src + '</b><span>' + esc(f.text) + '</span><i>' + lv[f.lv] + '</i></li>').join('') + '</ul>' : '';
   const turnHtml = turnCard();
   const fold = (t, sub, html) => html ? '<details class="fold"><summary><b>' + t + '</b><small>' + sub + '</small></summary>' + html + '</details>' : '';
-  return stateBanner() + todoCard() + holdCards() + turnHtml +
+  return (LS.get('ui', 'bento') === 'bento' ? bentoBanner() : stateBanner()) + todoCard() + holdCards() + turnHtml +
     fold('相場の中身と見通し', '買いか売りか・清算・この先7日・札', flowNowCard() + dirCard() + next7Card() + miniGrid()) +
     fold('根拠と予定', '今どこ？・5人の会議・結論・これからの予定', whereCard() + councilCard() + todayCard() + fl(warn) + planAheadCard()) +
     '<a class="to-chart" href="#chart">チャートと振り返り（4時間足・直近7日の答え合わせ・底の見込み・長期チャート・次の天井）→</a>' +
     (info.length ? '<details class="more"><summary>参考の注意（' + info.length + '件）</summary>' + fl(info) + '</details>' : '') +
-    glossary() + '<p class="disc">（アプリの版：' + APP_VER + '）過去データの統計にもとづく目安で、将来の値動きを保証するものではありません。投資の判断はご自身の責任で行ってください。</p>';
+    glossary() + '<p class="uisw"><button class="btn small" data-ui="' + (LS.get('ui', 'bento') === 'bento' ? 'old' : 'bento') + '">' + (LS.get('ui', 'bento') === 'bento' ? '一番上を前の見た目に戻す' : '一番上をタイルの見た目にする') + '</button></p><p class="disc">（アプリの版：' + APP_VER + '）過去データの統計にもとづく目安で、将来の値動きを保証するものではありません。投資の判断はご自身の責任で行ってください。</p>';
 }
 
 function ladderCard() {
@@ -2259,6 +2283,7 @@ document.addEventListener('click', e => {
   if (sv) { const pts = JSON.parse(sv.dataset.pts), r = sv.getBoundingClientRect(), W = +sv.dataset.w, pl = +sv.dataset.pl, pr = +sv.dataset.pr, x = (e.clientX - r.left) / r.width * W, k = Math.max(0, Math.min(pts.length - 1, Math.round((x - pl) / (W - pl - pr) * (pts.length - 1)))), p = pts[k], cx = pl + k / (pts.length - 1) * (W - pl - pr);
     const ln = sv.querySelector('.tcur'); ln.setAttribute('x1', cx); ln.setAttribute('x2', cx); const o = sv.parentNode.querySelector('.tread'); if (o) o.textContent = p[0] + '　BTC $' + p[1].toLocaleString('en-US') + '　底らしさ ' + p[2] + '%　中期 ' + p[3]; return; }
   const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.ui) { LS.set('ui', t.dataset.ui); render(); window.scrollTo(0, 0); return; }
   if (t.dataset.q) { const c = t.closest('.qcard'); if (c) { c.classList.toggle('qopen'); t.textContent = c.classList.contains('qopen') ? '×' : '?'; } return; }
   if (t.dataset.h) { S.sel = t.dataset.h; render(); }
   else if (t.dataset.range) { S.range = +t.dataset.range; render(); }
