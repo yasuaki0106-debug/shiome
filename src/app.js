@@ -799,7 +799,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v125';
+const APP_VER = 'v126';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -2297,6 +2297,7 @@ function render() {
 /* ================= events / boot ================= */
 function takeImport() { // リンクで渡された記録（#import=... / 控えの #restore=...）を受け取る。データはこの端末の外には送られない
   const h = location.hash || '';
+  if (h.startsWith('#tdkey=')) { const k = decodeURIComponent(h.slice(7)).replace(/[^A-Za-z0-9]/g, ''); if (k.length >= 16) { S.cfg = Object.assign({}, S.cfg, { tdKey: k }); LS.set('cfg', S.cfg); LS.del && LS.del('tdp'); S.tdKeySet = true; } history.replaceState(null, '', location.pathname + '#judge'); return false; }
   if (h.startsWith('#restore=')) { try { let b = h.slice(9).replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; S.pendingRestore = JSON.parse(decodeURIComponent(escape(atob(b)))); } catch (e) { S.pendingRestore = { bad: true }; } history.replaceState(null, '', location.pathname + '#stocks'); return true; }
   if (!h.startsWith('#import=')) return false;
   try { let b = h.slice(8).replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; const a = JSON.parse(atob(b)); if (Array.isArray(a)) S.pendingImport = a.filter(x => x && ETF[x.sym] && x.cost > 0 && ['buy', 'ladder', 'trial', 'old', 'cash'].includes(x.kind)); } catch (e) { S.pendingImport = []; }
