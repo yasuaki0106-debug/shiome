@@ -1,2 +1,2 @@
-{"d":"2026-11-29","px":59942,"s":10,"m":43,"l":99,"g":78,"ph":"bottom","day":954,"lad":false,"conf":false,"lev":"keep","rt":"retest"}
+{"d":"2026-11-29","px":59942,"s":10,"m":43,"l":99,"g":80,"ph":"bottom","day":954,"lad":false,"conf":false,"lev":"keep","rt":"retest"}
 通知 0 件 
