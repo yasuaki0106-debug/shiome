@@ -28,8 +28,11 @@ L.lines.forEach(l => {
 });
 /* 朝9時（UTC 0時）の日足の終値の速報：その時刻で終わる1時間足の終値＝日足の終値。毎朝の判定（9時20分ごろ）を待たずに、逃げる線の上か下かを知らせる */
 let dailyKey = st.dailyKey || '';
-if ((last[0] + 3600) % 86400 === 0 && dailyKey !== tkey) {
-  dailyKey = tkey; const STOP = 58500, below = close < STOP, wasBelow = !!st.stopBelow; st.stopBelow = below;
+/* 自動実行が遅れて、朝9時ちょうどの回が飛ばされても知らせる：まだ知らせていない一番新しい「UTC 0時に終わる足」を探す */
+const dBar = (typeof bars !== 'undefined' ? bars : []).filter(b => (b[0] + 3600) % 86400 === 0).slice(-1)[0], dKey = dBar ? String(dBar[0]) : '';
+if (dBar && dailyKey !== dKey && Date.now() - (dBar[0] + 3600) * 1000 < 6 * 3600e3) {
+  const close = dBar[4];
+  dailyKey = dKey; const STOP = 58500, below = close < STOP, wasBelow = !!st.stopBelow; st.stopBelow = below;
   if (wasBelow && !below) msgs.unshift(['速報：朝9時の終値が逃げる線の上に戻りました', '朝9時の日足の終値 ' + usd(close) + '（逃げる線 ' + usd(STOP) + '）。1倍に替えていたなら、次の米国の通常取引（23:30〜）で、MSTR→MSTU、COIN→CONLに戻す日です（だましで置いていかれないための決まり）', 'arrows_counterclockwise']);
   else msgs.unshift([below ? '速報：朝9時の終値が逃げる線を割りました' : '速報：朝9時の終値は逃げる線の上', '朝9時の日足の終値 ' + usd(close) + '（逃げる線 ' + usd(STOP) + '、' + (close / STOP - 1 >= 0 ? '+' : '') + ((close / STOP - 1) * 100).toFixed(1) + '%）。' + (below ? '次の米国の通常取引（23:30〜）で、MSTU→MSTR、CONL→COINに替える日です。土日なら月曜の夜。詳しくは9時20分ごろの判定とアプリで' : '今日は持ったままで大丈夫です。中期の判定などは9時20分ごろの判定で'), below ? 'rotating_light' : 'white_check_mark']);
 }
