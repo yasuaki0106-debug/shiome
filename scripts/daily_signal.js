@@ -44,9 +44,10 @@ try {
   (Z.above || []).slice(0, 2).forEach(z => add(z.mid, '上値の壁', 'wall', [...new Set(z.items.map(x => x.label))].join('・')));
   (Z.below || []).slice(0, 2).forEach(z => add(z.mid, '下値の支え', 'support', [...new Set(z.items.map(x => x.label))].join('・')));
   // 短い時間の節目：前日の高値・安値、直近7日の高値・安値
-  add(d.h[last], '前日の高値', 'day', '上抜けの後7日で上がった割合56%'); add(d.l[last], '前日の安値', 'day', '割った後はむしろ戻しやすい（55〜57%）');
+  add(d.h[last], '前日の高値', 'day', '参考：上抜けの翌日はむしろ下げ寄り（48%）'); add(d.l[last], '前日の安値', 'day', '割った後はむしろ戻しやすい（55〜57%）');
   let h7 = 0, l7 = Infinity; for (let j = last - 6; j <= last; j++) { h7 = Math.max(h7, d.h[j]); l7 = Math.min(l7, d.l[j]); }
-  add(h7, '直近7日の高値', 'week', '上抜けの後7日で上がった割合60%'); add(l7, '直近7日の安値', 'week', '割った後はむしろ戻しやすい（56〜59%）');
+  { let h20 = 0; for (let j = last - 19; j <= last; j++) h20 = Math.max(h20, d.h[j]); if (!L0.some(x => Math.abs(x.p / h20 - 1) < 0.003)) L0.push({ p: Math.round(h20), name: '20日の高値', kind: 'm20', why: '終値で上抜けた後3〜14日で上がった割合62〜63%（一番効いている合図）' }); }
+  add(h7, '直近7日の高値', 'week', '参考：上抜けの後3〜14日で上がった割合57〜58%'); add(l7, '直近7日の安値', 'week', '割った後はむしろ戻しやすい（56〜59%）');
   // 利用者の線（2026-11-23）：MSTUの買値に戻る目安
   if (!L0.some(x => x.kind === 'user')) L0.push({ p: 64500, name: 'MSTUの買値の目安（BTC約$64,500）', kind: 'user', why: '超えるとMSTU（平均$12.52）が買値に戻る目安' });   // 近くの線があっても必ず入れる
   // キリのいい値段は入れない（2020年以降の日足で、5千・1万ドル刻みの値段は半端な値段と比べて止まりやすくなかった）

@@ -799,7 +799,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v128';
+const APP_VER = 'v129';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -1034,8 +1034,8 @@ function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状
   const mUp = t.m >= 20 && t.maxSince >= 20, priceOk = t.negN === 0;
   const F = (S.etff && S.etff.flows) || [], f5 = F.slice(-5).reduce((a, x) => a + x[1], 0);
   let cbUp = false; if (S.cb && S.cb.days) { const ps = []; for (let k = n - 4; k < n; k++) { const kk = dkey(d.t[k]); if (ok(S.cb.days[kk])) ps.push(S.cb.days[kk] / d.c[k] - 1); } cbUp = ps.length >= 2 && ps[ps.length - 1] > ps[0]; }
-  const money = F.length && f5 > 0 ? 2 : cbUp ? 1 : 0;
-  const M4 = [['中期', mUp ? 2 : t.m >= 10 ? 1 : 0, Math.round(t.m) + (mUp ? '・上向き' : '')], ['値段', priceOk ? 2 : t.negN === 1 ? 1 : 0, priceOk ? '安値を割っていない' : '崩れる合図 ' + t.negN], ['底らしさ', t.g >= 70 ? 2 : t.g >= 50 ? 1 : 0, Math.round(t.g) + '%'], ['お金の流れ', money, F.length ? (f5 > 0 ? 'ETF流入' : cbUp ? '売りが和らぐ' : 'ETF流出') : '—']];
+  const money = F.length && f5 > 0 ? 2 : 0;   /* 2026-12-02 検証：Coinbaseの価格差の改善は7日後むしろ逆（39%）なので材料にしない。ETFも1日の流入は弱く、5日の合計で見る */
+  const M4 = [['中期', mUp ? 2 : t.m >= 10 ? 1 : 0, Math.round(t.m) + (mUp ? '・上向き' : '')], ['値段', priceOk ? 2 : t.negN === 1 ? 1 : 0, priceOk ? '安値を割っていない' : '崩れる合図 ' + t.negN], ['底らしさ', t.g >= 70 ? 2 : t.g >= 50 ? 1 : 0, Math.round(t.g) + '%'], ['お金の流れ', money, F.length ? (f5 > 0 ? 'ETF 5日で流入' : 'ETF 5日で流出') : '—']];
   const nOk = M4.filter(x => x[1] === 2).length;
   const tile2 = '<div class="tile"><span class="tag tg2">02</span><span class="tl">反転の材料</span><b class="tv num">' + nOk + '<small class="of">／4</small></b><ul class="m4">' + M4.map(x => '<li class="m' + x[1] + '"><i></i><span>' + x[0] + '</span><em>' + esc(x[2]) + '</em></li>').join('') + '</ul></div>';
   // 3. 逃げる線まで：-5%〜+10%の棒
@@ -1058,9 +1058,10 @@ function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状
   let pk = Math.max(0, n - 600); for (let k = pk; k < n; k++) if (d.c[k] > d.c[pk]) pk = k;
   let lowB = Infinity; for (let k = pk; k < n - 30; k++) lowB = Math.min(lowB, d.c[k]); let low30 = Infinity; for (let k = n - 30; k < n; k++) low30 = Math.min(low30, d.c[k]);
   const q30 = low30 >= lowB; let h7 = 0, h20 = 0; for (let k = n - 8; k < n - 1; k++) h7 = Math.max(h7, d.h[k]); for (let k = n - 21; k < n - 1; k++) h20 = Math.max(h20, d.h[k]);
-  const st3 = [['下げ止まり', q30 && c > h7, '1週間の高値 ' + usd(h7)], ['上抜け', q30 && c > h20, '20日の高値 ' + usd(h20)], ['確認', t.m >= 75, '中期75']];
+  /* 2026-12-02 検証（2014年以降の日足）：20日の高値の終値上抜けだけが3・7・14日後のどれでも有意（62〜63%、ふつう53〜54%）。1週間の高値は57〜58%で有意でないので参考に下げた */
+  const st3 = [['上抜け', q30 && c > h20, '20日の高値 ' + usd(h20)], ['確認', t.m >= 75, '中期75']];
   const ck = st3.map(x => '<span class="ck' + (x[1] ? ' on' : '') + '"><i></i>' + x[0] + '</span>').join('<b class="ckl"></b>');
-  const pipe = '<div class="tile wide"><span class="tag tg5">05</span><span class="tl">底の出口</span><div class="ckrow">' + ck + '</div><small class="ts">次の線：' + (st3.find(x => !x[1]) || ['', '', 'そろった'])[2] + '（朝9時の終値で）・30日間 安値更新' + (q30 ? 'なし' : 'あり') + '・崩れる合図 ' + t.negN + '／3</small></div>';
+  const pipe = '<div class="tile wide"><span class="tag tg5">05</span><span class="tl">底の出口</span><div class="ckrow">' + ck + '</div><small class="ts">次の線：' + (st3.find(x => !x[1]) || ['', '', 'そろった'])[2] + '（朝9時の終値で、今から ' + pc(h20 / c - 1) + '）。抜けた後3〜14日で上がった割合は62〜63%（ふつうの日は53〜54%）。参考：1週間の高値 ' + usd(h7) + '（効き目は弱い）・崩れる合図 ' + t.negN + '／3</small></div>';
   return '<section class="bento">' + tile1 + tile2 + (tile3 ? tile3.replace('class="tile"', 'class="tile wide"') : '') + tile4 + pipe + '</section>';
 }
 function stateBanner() { // 判定タブの一番上：今の状態をひと目で（4段階・反転の否定の危険度・逃げる線までの距離）
