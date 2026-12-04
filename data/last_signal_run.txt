@@ -1,2 +1,4 @@
-{"d":"2026-12-02","px":58863,"s":10,"m":45,"l":100,"g":75,"ph":"bottom","day":957,"lad":true,"conf":false,"lev":"keep","rt":"retest"}
-通知 0 件 
+{"d":"2026-12-03","px":52759,"s":0,"m":4,"l":100,"g":76,"ph":"bottom","day":958,"lad":true,"conf":false,"lev":"off","rt":"broke"}
+ntfy 200 2倍の玉は元の株へ
+ntfy 200 前の安値を割りました
+ntfy 200 逃げる線を割りました
