@@ -1,2 +1,2 @@
-{"d":"2026-12-04","px":45414,"s":0,"m":2,"l":100,"g":90,"ph":"bottom","day":959,"lad":true,"conf":false,"lev":"off","rt":"broke"}
+{"d":"2026-12-04","px":45414,"s":0,"m":2,"l":100,"g":91,"ph":"bottom","day":959,"lad":true,"conf":false,"lev":"off","rt":"broke"}
 ntfy 200 逃げる線を割りました
