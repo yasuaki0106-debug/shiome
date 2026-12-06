@@ -799,7 +799,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v129';
+const APP_VER = 'v130';
 const P4 = { from: '2026-11-23', stop: 58500, mstuCost: 12.52, mstuBE: 64500, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -1979,8 +1979,13 @@ function todayCard() {
     const rest = []; for (let k = done; k < LAD_N; k++) rest.push(usd2(base * (1 - LAD_STEP * k)) + '（-' + (LAD_STEP * 100 * k) + '%）');
     ladBox = '<div class="prov chg pu"><b>買い下がり中：' + done + '／4回（' + sym + '、1回目 ' + usd2(base) + '）</b><p>' + (rest.length ? '残りの指値：' + rest.join('、') + '。1本 ' + usd(b0.total * LAD_SHARE / LAD_N) + ' ずつ。約定したら「買い下がり」で記録してください。' : '4回とも買い終えました。あとは持ち続けて、確認買いと出口の合図を待ちます。') + '</p></div>'; }
   const buys = cycleBuys(), rec = '<div class="buyrec"><span>買い下がり <b class="num">' + (p.lad || []).length + '</b>／4、確認買い <b class="num">' + buys.length + '</b>／2' + (buys.length ? '（最後は ' + md(buys[buys.length - 1].t) + '、BTC ' + usd(buys[buys.length - 1].btc) + '）' : '') + '</span><span><button class="link" data-rec="buy">買った玉を記録する</button></span></div>';
-  if (p4On()) { const c = S.d.c[S.d.c.length - 1];
-    return '<section class="today">' + cycleStrip() + '<h1 class="' + (c < P4.stop ? 'v-avoid' : 'v-buy') + '">' + (c < P4.stop ? '1倍に替える日' : '持ち続ける') + '</h1><p class="today-lead">' + (c < P4.stop ? 'BTCの朝9時の終値が逃げる線を割りました。今夜の通常取引で、MSTU→MSTR、CONL→COINに替えます。' : '現金はもう使い切っていて、新しく買うものはありません。BTCの朝9時の終値が ' + usd(P4.stop) + ' を割らない限り、MSTU・CONL・ASSTはそのまま持ちます。') + '</p>' +
+  if (p4On()) { const cc = S.d.c, c = cc[cc.length - 1], c0 = cc[cc.length - 2], dn = c < P4.stop, was = c0 < P4.stop;
+    /* 割った最初の朝だけ「替える日」。割ったままの間は「1倍で持つ」。上に戻った最初の朝は「2倍に戻す日」 */
+    const st4 = dn && !was ? ['v-avoid', '1倍に替える日', 'BTCの朝9時の終値が逃げる線を割りました。今夜の通常取引で、MSTU→MSTR、CONL→COINに替えます。']
+      : dn ? ['v-wait', '1倍で持つ', '逃げる線の下のままです。もう1倍に替えていれば、今日は何もしません。2倍に戻すのは、BTCの朝9時の終値が ' + usd(P4.stop) + ' 以上に戻った日です（あと ' + pc(P4.stop / c - 1) + '）。']
+      : was ? ['v-buy', '2倍に戻す日', 'BTCの朝9時の終値が逃げる線の上に戻りました。今夜の通常取引で、MSTR→MSTU、COIN→CONLに戻します。']
+      : ['v-buy', '持ち続ける', '現金はもう使い切っていて、新しく買うものはありません。BTCの朝9時の終値が ' + usd(P4.stop) + ' を割らない限り、MSTU・CONL・ASSTはそのまま持ちます。'];
+    return '<section class="today">' + cycleStrip() + '<h1 class="' + st4[0] + '">' + st4[1] + '</h1><p class="today-lead">' + st4[2] + '</p>' +
       (rows ? '<details class="more-in"><summary>MSTR・COIN・MSTU・CONLの今の値段</summary>' + rows + '</details>' : '') + sessionStrip() + '</section>'; }
   return '<section class="today">' + cycleStrip() + '<h1 class="' + cls + '">' + lab + '</h1><p class="today-lead">' + lead + '</p>' + ladBox + trialBox + provBox() +
     (rows ? '<details class="more-in"><summary>MSTR・COIN・MSTU・CONLの今の値段</summary>' + rows + '</details>' : '') +
