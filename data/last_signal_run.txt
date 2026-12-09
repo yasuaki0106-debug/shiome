@@ -1,2 +1,2 @@
-{"d":"2026-12-07","px":47408,"s":1,"m":5,"l":100,"g":92,"ph":"bottom","day":962,"lad":false,"conf":false,"lev":"off","rt":"broke"}
-通知 0 件 
+{"d":"2026-12-08","px":47287,"s":1,"m":6,"l":100,"g":91,"ph":"bottom","day":963,"lad":false,"conf":false,"lev":"off","rt":"broke"}
+ntfy 200 米CPIまであと2日
