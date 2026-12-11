@@ -1,2 +1,2 @@
-{"d":"2026-12-10","px":46873,"s":1,"m":24,"l":100,"g":91,"ph":"bottom","day":965,"lad":false,"conf":false,"lev":"keep","rt":"broke"}
-ntfy 200 今日が買い下がり1本目の期限です
+{"d":"2026-12-10","px":46873,"s":1,"m":24,"l":100,"g":92,"ph":"bottom","day":965,"lad":false,"conf":false,"lev":"keep","rt":"broke"}
+通知 0 件 
