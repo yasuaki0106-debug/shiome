@@ -1,3 +1,2 @@
-{"d":"2026-12-22","px":47965,"s":23,"m":85,"l":99,"g":96,"ph":"bottom","day":977,"lad":false,"conf":true,"lev":"on","rt":"broke"}
-ntfy 200 確認買いの条件がそろいました
-ntfy 200 2倍に戻せます
+{"d":"2026-12-22","px":47965,"s":23,"m":85,"l":99,"g":94,"ph":"bottom","day":977,"lad":false,"conf":true,"lev":"on","rt":"broke"}
+通知 0 件 
