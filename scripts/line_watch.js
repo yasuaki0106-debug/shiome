@@ -14,16 +14,16 @@ L.lines.forEach(l => {
   const id = l.kind + ':' + l.p, was = st.side && st.side[id], now = close >= l.p * 1.003 ? 'up' : close <= l.p * 0.997 ? 'dn' : (was || (close >= l.p ? 'up' : 'dn')); side[id] = now;
   if (!was || was === now) return;
   const up = now === 'up', head = 'BTCが ' + usd(l.p) + '（' + l.name + '）を' + (up ? '上に抜けました' : '割りました');
-  const why = { split: up ? '前の安値の試し直しから戻した形です。朝9時の日足で上なら、二番底の見方が残ります' : '朝9時の日足の終値でも下なら、過去は一段下げの形です。買い下がりの指値が届きやすくなります',
+  const why = { split: up ? '前の安値の試し直しから戻した形です。朝9時の日足で上なら、二番底の見方が残ります' : '朝9時の日足の終値でも下なら、過去は一段下げの形です',
     prevlow: up ? '前の安値の上に戻しました。下げ止まりの初めのサイン' : '前の安値を割りました。分かれ目まで下げやすい位置です',
-    wall: up ? '止められやすい節目を抜けて、戻りが強まっています。2倍に戻すか・確認買いかは、朝9時の判定で確認してください' : '壁の下に押し戻されました。戻りはいったん止められた形です',
-    support: up ? '支えの上に戻しました' : '支えを割りました。下げが続きやすい形です。買い下がりの指値が近づいています',
+    wall: up ? '止められやすい節目を抜けて、戻りが強まっています。2倍・1倍の判断は、朝9時20分ごろの中期の判定で' : '壁の下に押し戻されました。戻りはいったん止められた形です',
+    support: up ? '支えの上に戻しました' : '支えを割りました。下げが続きやすい形です',
     ma: up ? '流れの線の上に戻しました。戻りが本物になりやすいサイン' : '流れの線の下に落ちました',
     day: up ? '前日の高値を超えました（参考）。過去は、翌日はむしろ下げ寄り（上がった割合48%）で、7日でも55%と、ほぼ効き目はありません' : '前日の安値を割りました。過去は、割った後3〜7日でむしろ戻した方が多い（55〜57%）。慌てて売る場面ではありません',
-    week: up ? '1週間の高値を超えました（参考）。過去は、その後3〜14日で上がった割合57〜58%で、効き目は弱めです。大事なのは20日の高値' : '1週間の安値を割りました。過去は、割った後3〜7日で戻した方が多い（56〜59%）。買い下がりの指値が近づいています',
-    m20: up ? '20日の高値を超えました。過去、終値で上抜けた後は3〜14日で上がった割合62〜63%（ふつうの日は53〜54%）と、一番効いている合図です。朝9時の終値で確定するか見てください' : '20日の高値の下に戻りました',
-    user: up ? 'MSTUの買値の目安（BTC約$64,500）を上に抜けました。MSTUが買値に戻るあたりです' : 'MSTUの買値の目安（BTC約$64,500）の下に戻りました',
-    recentlow: up ? '直近の安値の上に戻しました' : '直近の安値を割りました。新しい安値を更新中です。買い下がりの指値が近づいています',
+    week: up ? '1週間の高値を超えました（参考）。過去は、その後3〜14日で上がった割合57〜58%で、効き目は弱めです。大事なのは20日の高値' : '1週間の安値を割りました。過去は、割った後3〜7日で戻した方が多い（56〜59%）',
+    m20: up ? '20日の高値を超えました。過去、終値で上抜けた最初の日から3〜14日後に上がっていた割合は58〜60%（ふつうの日は53〜54%）です。朝9時の終値で確定するか見てください' : '20日の高値の下に戻りました',
+    user: up ? 'MSTUが買値（平均$12.52）に戻るあたりです' : 'MSTUが買値に戻る目安の下に戻りました',
+    recentlow: up ? '直近の安値の上に戻しました' : '直近の安値を割りました。新しい安値を更新中です',
     round: up ? 'キリのいい値段を上に抜けました' : 'キリのいい値段を割りました' }[l.kind] || '';
   msgs.push([head, '1時間足の終値 ' + usd(close) + '。' + why + (l.why ? '（' + l.why + '）' : ''), up ? 'chart_with_upwards_trend' : 'chart_with_downwards_trend']);
 });
@@ -37,7 +37,7 @@ if (dBar && dailyKey !== dKey && Date.now() - (dBar[0] + 3600) * 1000 < 6 * 3600
 }
 fs.writeFileSync(ST, JSON.stringify({ dailyKey, stopBelow: !!st.stopBelow, t: tkey, close, side }));
 // moomooの24時間取引で動ける時間か（米国東部時間 日曜20時〜金曜20時）と、MSTR・COINの今の値段（24時間取引のトークン化株式）
-function sessionNote() { const n = new Date(), et = new Date(n.getTime() - 5 * 36e5), w = et.getUTCDay(), h = et.getUTCHours();
+function sessionNote() { const n = new Date(), et = new Date(n.toLocaleString('en-US', { timeZone: 'America/New_York' })), w = et.getDay(), h = et.getHours();   // 夏時間も自動で合わせる
   const open = (w >= 1 && w <= 4) || (w === 0 && h >= 20) || (w === 5 && h < 20); return open ? '今はmoomooの24時間取引で注文が通る時間です。' : '今は週末で、米国株は動かせません（月曜の朝10時から）。'; }
 async function stockNote() { const out = []; for (const [s, pair] of [['MSTR', 'MSTRX_USDT'], ['COIN', 'COINX_USDT']]) { try { const j = await (await fetch('https://api.gateio.ws/api/v4/spot/tickers?currency_pair=' + pair)).json(); if (j && j[0] && +j[0].last > 0) out.push(s + ' $' + (+j[0].last).toFixed(2)); } catch (e) { /* なし */ } } return out.length ? '今の値段の目安：' + out.join('・') + '。' : ''; }
 (async () => {
