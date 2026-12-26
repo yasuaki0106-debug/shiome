@@ -19,11 +19,37 @@ try:
         j = get(nxt); rows += [[x["time"][:10], float(x.get("CapMVRVCur") or "nan")] for x in j.get("data", [])]; nxt = j.get("next_page_url")
     out["mvrv"] = [r for r in rows if r[1] == r[1]]
 except Exception as e: print("warn mvrv", e, file=sys.stderr)
-for key, chart in [("hash", "hash-rate"), ("minerrev", "miners-revenue")]:
-    try:
-        j = get(f"https://api.blockchain.info/charts/{chart}?timespan=all&format=json&sampled=false")
-        out[key] = [[time.strftime("%Y-%m-%d", time.gmtime(int(p["x"]))), float(p["y"])] for p in j["values"]]
-    except Exception as e: print("warn", chart, e, file=sys.stderr)
+# ハッシュレートとマイナー収入：blockchain.info。2026-12-08 から「全期間」の返事が古い日で止まったままになったので、
+# ①期間を短くして取り直す ②それでも古ければ Coin Metrics（MVRVと同じ取得元）の HashRate・RevUSD で、止まった日の後を継ぎ足す（単位は重なる日の比で合わせる）
+def fresh(v, days=3): return bool(v) and v[-1][0] >= time.strftime("%Y-%m-%d", time.gmtime(time.time() - days * 86400))
+def bc(chart):
+    best = None
+    for span in ("all", "1year", "60days"):
+        try:
+            j = get(f"https://api.blockchain.info/charts/{chart}?timespan={span}&format=json&sampled=false")
+            v = [[time.strftime("%Y-%m-%d", time.gmtime(int(p["x"]))), float(p["y"])] for p in j["values"]]
+        except Exception as e: print("warn", chart, span, e, file=sys.stderr); continue
+        if v and best is None: best = v
+        elif v and best and v[-1][0] > best[-1][0]: best = [r for r in best if r[0] < v[0][0]] + v
+        if fresh(best): break
+    return best
+def cm(metric):
+    rows, nxt = [], f"https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&metrics={metric}&frequency=1d&page_size=10000&start_time=2026-01-01"
+    while nxt:
+        j = get(nxt); rows += [[x["time"][:10], float(x.get(metric) or "nan")] for x in j.get("data", [])]; nxt = j.get("next_page_url")
+    return {d: y for d, y in rows if y == y and y > 0}
+for key, chart, metric in [("hash", "hash-rate", "HashRate"), ("minerrev", "miners-revenue", "RevUSD")]:
+    v = bc(chart)
+    if v and not fresh(v):
+        try:
+            m = cm(metric); cur = dict(v); common = [d for d in sorted(cur) if d in m and cur[d] > 0][-30:]
+            if common:
+                r = sorted(cur[d] / m[d] for d in common); f = r[len(r) // 2]
+                add = [[d, m[d] * f] for d in sorted(m) if d > v[-1][0]]
+                print("info", key, "blockchain.info は", v[-1][0], "まで。Coin Metrics で", len(add), "日分を継ぎ足し（比", round(f, 6), "）", file=sys.stderr); v = v + add
+            else: print("warn", key, "Coin Metrics と重なる日がありません", file=sys.stderr)
+        except Exception as e: print("warn", key, "Coin Metrics", e, file=sys.stderr)
+    if v: out[key] = v
 try:
     old = json.load(open(os.path.join(D, "onchain.json")))
     for k in ("fng", "mvrv", "hash", "minerrev"):

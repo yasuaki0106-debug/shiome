@@ -51,10 +51,19 @@ function addSig(i) { if (!(Mp[i] >= 75)) return null; for (let a = i; a > i - 7;
 const sg = addSig(last), evSoon = EV.filter(([t]) => t > now && t < now + 2 * DAY)[0], s200 = R.ind.s200, b14 = i => { for (let j = i - 13; j <= i; j++) if (!(d.c[j] < s200[j])) return false; return true; };
 // 記録（毎朝の状態。通知は「前の記録との違い」で出すので、日足が1朝届かなくても次の朝に出る）
 const LOG = process.env.SIGNAL_LOG || path.join(ROOT, 'data', 'signal_log.json'); let log = []; try { log = JSON.parse(fs.readFileSync(LOG, 'utf8')); } catch (e) { log = []; }
+/* 2倍の株の売り方（2026-12-27。アプリ src/app.js の SELL・stopCalc と同じ書き方。自動の点検が同じことを確かめる） */
+const SELL = { arm: 150, gain: 2, dd: 0.30, from: 400, to: 550, n: 6 };
+function stopCalc(rows, h) { let base = NaN, hi = 0, hit = null; for (const r of rows) { const t = Date.parse(r[0] + 'T00:00:00Z'), c = +r[1]; if (t < h || !(c > 0)) continue; if (!(base > 0)) base = c; if (c > hi) hi = c; const day = Math.floor((t - h) / 864e5); if (!hit && day >= SELL.arm && day <= SELL.to && hi >= base * SELL.gain && c <= hi * (1 - SELL.dd)) hit = { d: r[0], px: c, hi, day }; } return { base, hi, armed: base > 0 && hi >= base * SELL.gain, line: hi * (1 - SELL.dd), hit }; }
+const xh = cyc.day < 600 ? cyc.cur.h : cyc.nextHalving, xday = Math.floor((now - xh) / DAY);   // 出口の基準の半減期（アプリの exitBase と同じ）
+let STK = {}; try { STK = JSON.parse(fs.readFileSync(process.env.SIGNAL_STOCKS || path.join(ROOT, 'data', 'stocks.json'), 'utf8')).symbols || {}; } catch (e) { console.error('株価の履歴を読めません（売りの合図は出せません）', e.message); }
+const stopHit = {}; ['MSTR', 'COIN'].forEach(u => { const r = (STK[u] || []).filter(x => x[0] <= key), s = xday >= SELL.arm && r.length ? stopCalc(r, xh) : null; stopHit[u] = s && s.hit ? s.hit : null; });
+const xdates = [...Array(SELL.n)].map((_, k) => xh + Math.round(SELL.from + k * (SELL.to - SELL.from) / (SELL.n - 1)) * DAY), xn = xdates.filter(t => t <= now).length;
 const prev = log.length ? log[log.length - 1] : null, fresh = !prev || prev.d !== key;
 const rec = { d: key, px: Math.round(price), s: Math.round(MS), m: Math.round(MM), mm: Math.round(MM * 10) / 10, l: Math.round(ML), g: Math.round(g * 100), ph: cyc.phase, day: cyc.day, lad: ladder, conf: confirm, lev: levOff ? 'off' : levOn ? 'on' : 'keep', rt: rt ? (rt.broke ? 'broke' : rt.retest ? 'retest' : null) : null,
   add: sg && inPhase ? (evSoon ? 1 : 2) : 0,                       // 買い増しの合図：0なし、1出ているが発表の前で待ち、2買ってよい
   exit: cyc.phase === 'top' && b14(last),                           // 出口：天井圏で、BTCが200日線を14日下回っている
+  stp: { MSTR: stopHit.MSTR ? stopHit.MSTR.d : 0, COIN: stopHit.COIN ? stopHit.COIN.d : 0 },   // 元の株が高値から30%下げた日（2倍の株の半分を売る合図）
+  xn,                                                              // 出口の6回のうち、何回目の日まで来たか
   ev: (prev && prev.ev ? prev.ev.filter(t => t > now) : []) };      // 「あと2日」を知らせ済みの発表
 // 見張る節目（1時間ごとの line_watch.js が、抜けたら通知する）
 let LINES = null;
@@ -82,6 +91,8 @@ if (prev && fresh) {
   if (hold && rec.lev === 'on' && prev.lev !== 'on') msgs.push(['上向きを確認（中期75以上）', '中期の判定が' + fm(MM) + 'になりました（75以上）。1倍に替えていた分があれば、' + nr + 'で、MSTR→MSTU、COIN→CONLに戻します。もう2倍なら、やることはありません。', 'arrow_up']);
   if (rec.add === 2 && prev.add !== 2) msgs.push(['買い増しの合図', 'BTCの朝9時の終値 ' + usd(price) + ' が20日の高値 ' + usd(sg.lv) + ' の上にあり、中期の判定も' + fm(MM) + '（75以上）です。現金があれば、' + nr + 'で使います。金額と株数、1回目か2回目かは、アプリの「今日やること」に出ます（前回の買い増しから14日たっていなければ、買いません）。過去、この合図の30日後に上がっていたのは約3分の2〜4分の3（数え方で64〜77%。ふつうの日は57%）' + (rec.ph === 'bottom' ? '。底値圏のうちは6回だけで、90日後に上がっていたのは1回です' : '') + '。現金がなければ、やることはありません。', 'moneybag']);
   if (rec.add === 1 && !prev.add) msgs.push(['買い増しの合図（発表の後に）', '買い増しの条件（中期75以上＋20日の高値の上抜け）はそろいましたが、' + evSoon[1] + 'が48時間以内にあります。発表が過ぎた朝に、条件が残っていれば、もう一度知らせます。それまでは買いません。', 'hourglass']);
+  ['MSTR', 'COIN'].forEach(u => { const hit = stopHit[u], lv = { MSTR: 'MSTU', COIN: 'CONL' }[u]; if (hit && prev.stp && !prev.stp[u]) msgs.push(['売りの合図：' + lv + 'の半分を売る', u + 'の終値 $' + hit.px.toFixed(2) + ' が、半減期の後の高値 $' + hit.hi.toFixed(2) + ' から30%下げました（' + (+hit.d.slice(5, 7)) + '/' + (+hit.d.slice(8, 10)) + '）。' + lv + '（1倍に替えていれば' + u + '）を持っていれば、' + nr + 'で、半分を売ります。残りは、出口の期間に分けて売ります。', 'rotating_light']); });
+  if (prev.xn != null && rec.xn > prev.xn && rec.xn >= 1 && xday <= SELL.to + 30 && !rec.exit) msgs.push(['出口の' + rec.xn + '回目（' + SELL.n + '回のうち）', '半減期から' + xday + '日目です。持っている株（MSTU・CONL・ASSTなど）の「残り÷' + (SELL.n - rec.xn + 1) + '」を、' + nr + 'で売る日です。アプリで確認してください。', 'moneybag']);
   if (rec.exit && !prev.exit) msgs.push(['出口の合図：残りも売る', 'サイクルの天井圏で、BTCが200日線を2週間下回っています。MSTU・CONL・ASSTなど、残りも売る合図です。' + nr + 'で。アプリで確認してください。', 'rotating_light']);
   if (rec.rt === 'broke' && prev.rt !== 'broke') msgs.push(['前の安値を割りました', 'BTCの終値 ' + usd(price) + ' が、前の安値の3%下 ' + usd(rt.lv) + ' を割りました。過去はこの後さらに下げてから底を付けています。2倍を1倍に替えるかは、中期の判定（20未満）で決めます。', 'rotating_light']);
   if (rec.ph !== prev.ph) msgs.push(['サイクルが「' + ({ up: '上昇期', top: '天井圏', down: '下落期', bottom: '底値圏', recover: '回復期' })[rec.ph] + '」に入りました', '半減期から' + rec.day + '日目です。' + (rec.ph === 'top' ? '分けて売っていく時期です。BTCが200日線を2週間下回ったら、残りも売ります（通知します）。' : rec.ph === 'down' ? '2倍の株は持ち越さない時期です。残っていれば売ります。' : 'アプリで方針を確認してください。'), 'calendar']);

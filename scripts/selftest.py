@@ -79,6 +79,35 @@ try:
     t6, _ = sig_run(cut("2026-12-03"), cut("2026-12-01"))   # 12/2 の朝の日足が届かなかった場合でも、次の朝に出る
     if not any("1倍に替える合図" in t for t in t6): fail.append("日足が1朝抜けると「1倍に替える合図」が出ません: " + str(t6))
 except Exception as e: fail.append("通知の点検が動きません: " + repr(e)[:200])
+# 売り方（2倍の株の半分を、元の株が高値から30%下げたら売る／出口の6回）：アプリと通知で同じ書き方か、過去の実例で同じ日に出るか
+try:
+    fx = os.path.join(R, "stop_fixture.json")
+    def one(src, head):
+        m = [l for l in src.split("\n") if l.startswith(head)]
+        return m[0].strip() if len(m) == 1 else None
+    for head, nm in (("const SELL = ", "売り方の数字（SELL）"), ("function stopCalc(rows, h) {", "売りの合図の計算（stopCalc）")):
+        if not one(app, head) or one(app, head) != one(sig, head): fail.append(nm + " が、アプリと通知で違います")
+    if "arm: 150, gain: 2, dd: 0.30, from: 400, to: 550, n: 6" not in (one(app, "const SELL = ") or ""): fail.append("売り方の数字（150日目・2倍・30%・400〜550日目・6回）が変わっています")
+    js = one(app, "const SELL = ") + "\n" + one(app, "function stopCalc(rows, h) {") + "\nconst f=require(" + json.dumps(fx) + ").symbols;const r=(u,h)=>{const s=stopCalc(f[u].filter(x=>Date.parse(x[0])<h+700*864e5),h);return s.hit?s.hit.d+':'+s.hit.day:'none'};console.log([r('MSTR',Date.UTC(2020,4,11)),r('MSTR',Date.UTC(2024,3,20)),r('COIN',Date.UTC(2024,3,20))].join(' '))"
+    got = subprocess.run(["node", "-e", js], capture_output=True, text=True).stdout.strip()
+    if got != "2021-02-22:287 2024-12-19:243 none": fail.append("売りの合図の計算が、過去の実例（MSTR 2021年・2024年、COIN 2024年）と合いません: " + got)
+    os.makedirs(work, exist_ok=True); os.environ["SIGNAL_STOCKS"] = fx
+    cut = lambda d: [l for l in lines if l[:10] <= d or l.startswith("date")]
+    s1, _ = sig_run(cut("2024-12-19"), cut("2024-12-18"))
+    if not any(t == "売りの合図：MSTUの半分を売る" for t in s1): fail.append("MSTRが高値から30%下げた朝（2024-12-19 の足）に「売りの合図：MSTUの半分を売る」が出ません: " + str(s1))
+    s2, _ = sig_run(cut("2024-12-20"), cut("2024-12-19"))
+    if any("半分を売る" in t for t in s2): fail.append("売りの合図が、次の朝にも重ねて出ています: " + str(s2))
+    s3, _ = sig_run(cut("2025-05-24"), cut("2025-05-23"))
+    if not any(t.startswith("出口の1回目") for t in s3): fail.append("半減期から400日目の朝に「出口の1回目」が出ません: " + str(s3))
+    s4, _ = sig_run(cut("2025-05-25"), cut("2025-05-24"))
+    if any(t.startswith("出口の") and "回目" in t for t in s4): fail.append("出口の回の知らせが、次の朝にも重ねて出ています: " + str(s4))
+    s5, _ = sig_run(cut("2025-06-23"), cut("2025-06-22"))
+    if not any(t.startswith("出口の2回目") for t in s5): fail.append("半減期から430日目の朝に「出口の2回目」が出ません: " + str(s5))
+    del os.environ["SIGNAL_STOCKS"]
+    s6, _ = sig_run(cut("2026-12-24"), cut("2026-12-23"))
+    if any(("半分を売る" in t or t.startswith("出口の")) for t in s6): fail.append("今の時期に、出ないはずの売りの知らせが出ています: " + str(s6))
+except Exception as e: fail.append("売り方の点検が動きません: " + repr(e)[:200])
+finally: os.environ.pop("SIGNAL_STOCKS", None)
 shutil.rmtree(work, ignore_errors=True)
 print("\n".join(fail) if fail else "点検OK")
 json.dump({"ok": not fail, "fail": fail}, open(os.path.join(ROOT, "data", "selftest.json"), "w"), ensure_ascii=False)
