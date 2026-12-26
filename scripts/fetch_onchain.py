@@ -33,11 +33,26 @@ def bc(chart):
         elif v and best and v[-1][0] > best[-1][0]: best = [r for r in best if r[0] < v[0][0]] + v
         if fresh(best): break
     return best
-def cm(metric):
-    rows, nxt = [], f"https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&metrics={metric}&frequency=1d&page_size=10000&start_time=2026-01-01"
+def cm_rows(metrics):
+    rows, nxt = [], f"https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&metrics={metrics}&frequency=1d&page_size=10000&start_time=2026-01-01"
     while nxt:
-        j = get(nxt); rows += [[x["time"][:10], float(x.get(metric) or "nan")] for x in j.get("data", [])]; nxt = j.get("next_page_url")
-    return {d: y for d, y in rows if y == y and y > 0}
+        j = get(nxt); rows += j.get("data", []); nxt = j.get("next_page_url")
+    return rows
+def cm(metric):
+    if metric != "RevUSD": return {x["time"][:10]: float(x[metric]) for x in cm_rows(metric) if x.get(metric) not in (None, "") and float(x[metric]) > 0}
+    # マイナー収入（ドル）は無料の範囲に無い（403）ので、（新しく出た枚数＋手数料の枚数）×その日のBTCの終値 で作る。新しく出た枚数が取れなければ、ブロック数×1ブロックの報酬
+    px = {l.split(",")[0]: float(l.split(",")[4]) for l in open(os.path.join(D, "btc-usd-daily.csv")).read().strip().split("\n")[1:]}
+    sub = lambda d: 6.25 if d < "2024-04-20" else 3.125 if d < "2028-04-15" else 1.5625   # 2028年の半減期は見込みの日
+    for ms in ("IssTotNtv,FeeTotNtv", "BlkCnt,FeeTotNtv"):
+        try:
+            out = {}
+            for x in cm_rows(ms):
+                d = x["time"][:10]; fee = x.get("FeeTotNtv"); a = x.get(ms.split(",")[0])
+                if fee in (None, "") or a in (None, "") or d not in px: continue
+                out[d] = ((float(a) if ms.startswith("Iss") else float(a) * sub(d)) + float(fee)) * px[d]
+            if out: print("info minerrev を", ms, "と終値から作りました", file=sys.stderr); return out
+        except Exception as e: print("warn minerrev", ms, e, file=sys.stderr)
+    raise Exception("マイナー収入を作れる指標が取れません")
 for key, chart, metric in [("hash", "hash-rate", "HashRate"), ("minerrev", "miners-revenue", "RevUSD")]:
     v = bc(chart)
     if v and not fresh(v):
