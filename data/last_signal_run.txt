@@ -1,3 +1,2 @@
-{"d":"2026-12-25","px":49876,"s":48,"m":93,"mm":93.2,"l":98,"g":93,"ph":"bottom","day":980,"lad":false,"conf":true,"lev":"on","rt":null,"add":0,"exit":false,"stp":{"MSTR":0,"COIN":0},"xn":0,"ev":[]}
+{"d":"2026-12-25","px":49876,"s":48,"m":93,"mm":93.2,"l":98,"g":89,"ph":"bottom","day":980,"lad":false,"conf":true,"lev":"on","rt":null,"add":0,"exit":false,"stp":{"MSTR":0,"COIN":0},"xn":0,"ev":[]}
 予定 34 件・休場日 31 件
-ntfy 200 潮目の通知テスト
