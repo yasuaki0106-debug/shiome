@@ -4,7 +4,10 @@ on:
     - cron: "30 21 * * 1-5"   # 米国市場の終了後（夏時間）
     - cron: "30 22 * * 1-5"   # 米国市場の終了後（冬時間）
     - cron: "15 3 * * 2-6"    # 翌朝に確定値で取り直し
-    - cron: "20 0 * * *"      # BTCの日足が確定した直後（毎日）
+    - cron: "5 0 * * *"       # BTCの日足が確定した直後（毎日）。GitHubの都合で1〜2時間遅れることが多いので、時刻をずらして4本入れる
+    - cron: "20 0 * * *"
+    - cron: "35 0 * * *"
+    - cron: "50 0 * * *"
     - cron: "15 6 * * *"      # 予備
     - cron: "40 12 * * *"     # 建玉の履歴の補充
     - cron: "40 16 * * *"
@@ -43,7 +46,10 @@ jobs:
         continue-on-error: true
       - run: python scripts/fetch_nasdaq.py
         continue-on-error: true
-      - run: node scripts/daily_signal.js | tee data/last_signal_run.txt
+      - id: sig
+        run: |
+          set -o pipefail
+          node scripts/daily_signal.js | tee data/last_signal_run.txt
         continue-on-error: true
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
@@ -56,3 +62,6 @@ jobs:
           git config user.email "shiome-bot@users.noreply.github.com"
           git add data/*.json data/*.csv data/*.txt
           git diff --cached --quiet || (git commit -m "データを更新" && (git push || (git pull --rebase && git push)))
+      - name: 判定・通知が失敗していたら、この実行を失敗にする（GitHubからメールが届く）
+        if: steps.sig.outcome == 'failure'
+        run: exit 1

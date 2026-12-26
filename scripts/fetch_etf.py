@@ -22,4 +22,6 @@ for url in ["https://farside.co.uk/bitcoin-etf-flow-all-data/", "https://farside
 print("rows", len(rows), rows[:2], rows[-2:])
 if len(rows) > 50:
     rows = sorted({r[0]: r for r in rows}.values())
+    lim = (dt.datetime.utcnow() - dt.timedelta(hours=34)).date().isoformat()   # その日の翌日 10:00 UTC を過ぎてから入れる
+    rows = [r for r in rows if r[0] <= lim]
     json.dump({"updated": int(time.time()), "flows": rows}, open(OUT, "w"), separators=(",", ":"))

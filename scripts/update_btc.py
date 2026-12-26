@@ -43,7 +43,8 @@ def main():
         print("warn: bitstamp", e, file=sys.stderr)
         try:
             m = [l.split(",") for l in get(MIRROR).strip().splitlines()[1:]]
-            new = [r for r in m if r[0] > last]
+            lim = dt.datetime.utcfromtimestamp(time.time() - 86400).strftime("%Y-%m-%d")   # 予備のCSVに当日の途中の足があっても入れない（日付＋1日が過ぎた行だけ）
+            new = [r for r in m if r[0] > last and r[0] <= lim and len(r) >= 6]
             print("mirror: +%d" % len(new))
         except Exception as e2:
             print("warn: mirror", e2, file=sys.stderr)

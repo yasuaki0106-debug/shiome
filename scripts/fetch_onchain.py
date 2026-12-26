@@ -24,5 +24,11 @@ for key, chart in [("hash", "hash-rate"), ("minerrev", "miners-revenue")]:
         j = get(f"https://api.blockchain.info/charts/{chart}?timespan=all&format=json&sampled=false")
         out[key] = [[time.strftime("%Y-%m-%d", time.gmtime(int(p["x"]))), float(p["y"])] for p in j["values"]]
     except Exception as e: print("warn", chart, e, file=sys.stderr)
+try:
+    old = json.load(open(os.path.join(D, "onchain.json")))
+    for k in ("fng", "mvrv", "hash", "minerrev"):
+        if not out.get(k) and old.get(k): out[k] = old[k]; print("warn", k, "は取得できず、前回の値を残しました", file=sys.stderr)
+        elif out.get(k) and old.get(k) and out[k][-1][0] < old[k][-1][0]: out[k] = old[k]   # 取得元が古い所までしか返さないときも、前回の方が新しければ残す
+except Exception: pass
 json.dump(out, open(os.path.join(D, "onchain.json"), "w"), separators=(",", ":"))
 print({k: (len(v) if isinstance(v, list) else v) for k, v in out.items()})

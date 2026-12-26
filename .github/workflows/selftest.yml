@@ -2,7 +2,7 @@ name: 自動の点検
 on:
   push:
     branches: [main]
-    paths: ["src/**", "index.html", "research/final.js", "research/expected.json", "scripts/daily_signal.js", "scripts/selftest.py"]
+    paths: ["src/**", "index.html", "research/final.js", "research/expected.json", "scripts/**", "research/fullrules.js", ".github/workflows/**"]
   workflow_dispatch:
 jobs:
   test:

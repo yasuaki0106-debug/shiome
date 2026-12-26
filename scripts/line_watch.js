@@ -11,38 +11,31 @@ if (st.t === tkey) { console.log('同じ足'); process.exit(0); }
 const usd = x => '$' + Math.round(x).toLocaleString('en-US'), msgs = [], side = {};
 L.lines.forEach(l => {
   // 線の上下を行ったり来たりしても何度も鳴らないように、線から0.3%以上離れて抜けたときだけ「抜けた」とする
-  const id = l.kind + ':' + l.p, was = st.side && st.side[id], now = close >= l.p * 1.003 ? 'up' : close <= l.p * 0.997 ? 'dn' : (was || (close >= l.p ? 'up' : 'dn')); side[id] = now;
+  /* 線は毎朝引き直すので値段が変わる。同じ種類の、値段がいちばん近い前の線（3%以内）の側を引き継ぐ（引き継がないと、引き直した時間に抜けても鳴らない） */
+  const id = l.kind + ':' + l.p; let was = st.side && st.side[id];
+  if (!was && st.side) { let best = null; Object.keys(st.side).forEach(k => { const [kd, pp] = k.split(':'); if (kd === l.kind && Math.abs(+pp / l.p - 1) < 0.03 && (!best || Math.abs(+pp - l.p) < Math.abs(best[0] - l.p))) best = [+pp, st.side[k]]; }); if (best) was = best[1]; }
+  const now = close >= l.p * 1.003 ? 'up' : close <= l.p * 0.997 ? 'dn' : (was || (close >= l.p ? 'up' : 'dn')); side[id] = now;
   if (!was || was === now) return;
   const up = now === 'up', head = 'BTCが ' + usd(l.p) + '（' + l.name + '）を' + (up ? '上に抜けました' : '割りました');
   const why = { split: up ? '前の安値の試し直しから戻した形です。朝9時の日足で上なら、二番底の見方が残ります' : '朝9時の日足の終値でも下なら、過去は一段下げの形です',
     prevlow: up ? '前の安値の上に戻しました。下げ止まりの初めのサイン' : '前の安値を割りました。分かれ目まで下げやすい位置です',
-    wall: up ? '止められやすい節目を抜けて、戻りが強まっています。2倍・1倍の判断は、朝9時20分ごろの中期の判定で' : '壁の下に押し戻されました。戻りはいったん止められた形です',
+    wall: up ? '止められやすい節目を抜けて、戻りが強まっています。2倍・1倍の判断は、朝の中期の判定で' : '壁の下に押し戻されました。戻りはいったん止められた形です',
     support: up ? '支えの上に戻しました' : '支えを割りました。下げが続きやすい形です',
     ma: up ? '流れの線の上に戻しました。戻りが本物になりやすいサイン' : '流れの線の下に落ちました',
     day: up ? '前日の高値を超えました（参考）。過去は、翌日はむしろ下げ寄り（上がった割合48%）で、7日でも55%と、ほぼ効き目はありません' : '前日の安値を割りました。過去は、割った後3〜7日でむしろ戻した方が多い（55〜57%）。慌てて売る場面ではありません',
     week: up ? '1週間の高値を超えました（参考）。過去は、その後3〜14日で上がった割合57〜58%で、効き目は弱めです。大事なのは20日の高値' : '1週間の安値を割りました。過去は、割った後3〜7日で戻した方が多い（56〜59%）',
     m20: up ? '20日の高値を超えました。過去、終値で上抜けた最初の日から3〜14日後に上がっていた割合は58〜60%（ふつうの日は53〜54%）です。朝9時の終値で確定するか見てください' : '20日の高値の下に戻りました',
-    user: up ? 'MSTUが買値（平均$12.52）に戻るあたりです' : 'MSTUが買値に戻る目安の下に戻りました',
     recentlow: up ? '直近の安値の上に戻しました' : '直近の安値を割りました。新しい安値を更新中です',
     round: up ? 'キリのいい値段を上に抜けました' : 'キリのいい値段を割りました' }[l.kind] || '';
   msgs.push([head, '1時間足の終値 ' + usd(close) + '。' + why + (l.why ? '（' + l.why + '）' : ''), up ? 'chart_with_upwards_trend' : 'chart_with_downwards_trend']);
 });
-/* 朝9時（UTC 0時）の日足の終値の速報：その時刻で終わる1時間足の終値＝日足の終値。毎朝の判定（9時20分ごろ）を待たずに、逃げる線の上か下かを知らせる */
-let dailyKey = st.dailyKey || '';
-/* 自動実行が遅れて、朝9時ちょうどの回が飛ばされても知らせる：まだ知らせていない一番新しい「UTC 0時に終わる足」を探す */
-const dBar = (typeof bars !== 'undefined' ? bars : []).filter(b => (b[0] + 3600) % 86400 === 0).slice(-1)[0], dKey = dBar ? String(dBar[0]) : '';
-if (dBar && dailyKey !== dKey && Date.now() - (dBar[0] + 3600) * 1000 < 6 * 3600e3) {
-  const close = dBar[4];
-  dailyKey = dKey; st.stopBelow = false;   /* 2026-12-13：固定の逃げる線の速報はやめた（判断は9時20分ごろの中期の判定） */
-}
-fs.writeFileSync(ST, JSON.stringify({ dailyKey, stopBelow: !!st.stopBelow, t: tkey, close, side }));
-// moomooの24時間取引で動ける時間か（米国東部時間 日曜20時〜金曜20時）と、MSTR・COINの今の値段（24時間取引のトークン化株式）
-function sessionNote() { const n = new Date(), et = new Date(n.toLocaleString('en-US', { timeZone: 'America/New_York' })), w = et.getDay(), h = et.getHours();   // 夏時間も自動で合わせる
-  const open = (w >= 1 && w <= 4) || (w === 0 && h >= 20) || (w === 5 && h < 20); return open ? '今はmoomooの24時間取引で注文が通る時間です。' : '今は週末で、米国株は動かせません（月曜の朝10時から）。'; }
-async function stockNote() { const out = []; for (const [s, pair] of [['MSTR', 'MSTRX_USDT'], ['COIN', 'COINX_USDT']]) { try { const j = await (await fetch('https://api.gateio.ws/api/v4/spot/tickers?currency_pair=' + pair)).json(); if (j && j[0] && +j[0].last > 0) out.push(s + ' $' + (+j[0].last).toFixed(2)); } catch (e) { /* なし */ } } return out.length ? '今の値段の目安：' + out.join('・') + '。' : ''; }
+/* 判断は朝9時の終値で決める。日中の線の通知は「知らせるだけ」なので、売買をうながす文（今は注文が通る時間です、など）は付けない */
+const TAIL = ' 判断は、朝9時の終値（中期の判定）で決めます。日中の値動きでは動きません。';
 (async () => {
-  if (!st.side) { console.log('初回なので記録だけ'); return; }
-  if (msgs.length) { const extra = sessionNote() + await stockNote(); msgs.forEach(m => { m[1] += ' ' + extra; }); }
-  if (!TOPIC || process.env.DRY) { msgs.forEach(m => console.log(m[0], '|', m[1])); return; }
-  for (const [title, message, tag] of msgs) { const r = await fetch('https://ntfy.sh/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic: TOPIC, title, message, tags: [tag], click: 'https://yasuaki0106-debug.github.io/shiome/', priority: 4 }) }); console.log('ntfy', r.status, title); }
+  const save = () => fs.writeFileSync(ST, JSON.stringify({ t: tkey, close, side }));
+  if (!st.side) { console.log('初回なので記録だけ'); save(); return; }
+  if (!TOPIC || process.env.DRY) { msgs.forEach(m => console.log(m[0], '|', m[1] + TAIL)); if (!process.env.DRY) save(); return; }
+  let okAll = true;
+  for (const [title, message, tag] of msgs) { try { const r = await fetch('https://ntfy.sh/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic: TOPIC, title, message: message + TAIL, tags: [tag], click: 'https://yasuaki0106-debug.github.io/shiome/', priority: 3 }) }); console.log('ntfy', r.status, title); if (!r.ok) okAll = false; } catch (e) { console.log('ntfy 失敗', title, e.message); okAll = false; } }
+  if (okAll) save(); else { console.log('送信に失敗したので、記録は進めません（次の回で送り直します）'); process.exitCode = 1; }   // 送れてから記録する
 })();

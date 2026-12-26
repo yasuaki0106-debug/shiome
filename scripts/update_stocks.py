@@ -25,6 +25,10 @@ def yahoo(sym):
             rmt, rmp = m.get("regularMarketTime"), m.get("regularMarketPrice")
             if rmt and rmp and rows:
                 dday = dt.datetime.utcfromtimestamp(rmt + off).strftime("%Y-%m-%d")
+                reg = m.get("currentTradingPeriod", {}).get("regular", {})
+                # 通常取引の最中は、当日の足は途中の値なので捨てる（引けの10分後から確定値として入れる）
+                if reg.get("start") and reg.get("end") and reg["start"] <= time.time() < reg["end"] + 600 and rmt >= reg["start"] and rows[-1][0] == dday:
+                    rows.pop()
                 closed = (time.time() - rmt) > 20 * 60  # 最終約定から20分以上たっていれば引け後とみなす
                 if dday > rows[-1][0] and closed:
                     rows.append([dday, round(rmp, 4)])
@@ -68,6 +72,8 @@ def main():
             if not rows:
                 print(f"error: {s} を取得できません", file=sys.stderr); sys.exit(1)
             print(f"warn: {s} は前回のデータを維持", file=sys.stderr)
+        have = {r[0] for r in rows}; keep = [r for r in old.get("symbols", {}).get(s, []) if rows and rows[0][0] < r[0] < rows[-1][0] and r[0] not in have]   # 取得元が一時的に落とした日（終値が空で返る日）は、前回の行を残す
+        rows = sorted(rows + keep)
         out["symbols"][s] = rows[-1600:]
         print(s, len(rows), rows[-1])
     out["source"] = "・".join(sorted(used)) or old.get("source", "")
