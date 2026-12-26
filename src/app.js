@@ -801,7 +801,7 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   const c = S.d.c[S.d.c.length - 1], lv = [Math.max(b.stop * 1.025, c * 0.985), b.stop * 1.01];
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
-const APP_VER = 'v133';
+const APP_VER = 'v134';
 const P4 = { from: '2026-11-23', mstuCost: 12.52, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z') && !(S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down')); }   // 天井圏・下落期に入ったら、出口のルール（分けて売る・200日線）に任せる
 /* 2026-12-13：固定の逃げる線（$58,500）をやめた。底が$40,782まで下がって線が付いてこなかったため。
@@ -811,6 +811,30 @@ function p4MM() { return S.R && S.R.hz && S.R.hz.m && ok(S.R.hz.m.pct) ? S.R.hz.
 function p4BE() { // MSTUが買値に戻るときのBTC（目減りは無視した目安）：MSTU＝MSTRの2倍なので、必要なMSTRの上げは √(買値÷今)−1
   const px = priceNow('MSTU'), an = S.stocks && S.stocks.MSTR && S.stocks.MSTR.an; if (!ok(px) || !an || !ok(S.price)) return NaN;
   return S.price * (1 + (Math.sqrt(P4.mstuCost / px) - 1) / an.beta); }
+/* 2026-12-26：現金を足したときの買い増し。中期75以上＋20日の高値を朝9時の終値で上抜け → 現金の半分、14日後も75以上なら残り。
+   過去（2014年〜、底値圏〜回復期、31回）：14日後に上71%・30日後に上77%（ふつうの日54%・57%）。上抜けから4日以内で、まだ線の上なら有効（土曜の朝の合図を月曜の夜に買えるように） */
+const P4ADD_FROM = '2026-12-26', P4ADD_MIN = 10;
+function p4Add() {
+  const cash = cashBal(); if (!p4On() || cash < P4ADD_MIN || !S.d || !S.R) return null;
+  const d = S.d, n = d.c.length, mm = p4MM(), c = d.c[n - 1], hh = i => { let h = 0; for (let k = i - 20; k < i; k++) h = Math.max(h, d.h[k]); return h; };
+  const sym = buyTicker(), px = priceNow(sym), mk = amt => ({ sym, amt, px, n: ok(px) && px > 0 ? Math.floor(amt / px) : NaN });
+  const prev = LS.get('pos', []).filter(p => p.kind === 'buy' && p.date && p.date >= P4ADD_FROM).map(p => Date.parse(p.date)).sort((a, b) => b - a)[0];
+  const ev = allEvents().filter(e => e.impact >= 3 && e.t > Date.now() && e.t < Date.now() + 2 * DAY)[0], next = p4H20(), o = { cash, mm, c, next };
+  if (prev) { const at = prev + 14 * DAY;
+    if (Date.now() < at) return Object.assign(o, { k: 'wait', head: '残りは' + md(at) + '以降', t: '残りの現金 ' + usd(cash) + ' は、' + md(at) + '以降に中期の判定が75以上なら使う' });
+    if (!(mm >= LEV_ON)) return Object.assign(o, { k: 'wait', head: '買い増しは待つ', t: '残りの現金 ' + usd(cash) + ' は、中期の判定が75以上になるまで待つ（今 ' + Math.round(mm) + '）' });
+    if (ev) return Object.assign(o, { k: 'wait', head: '買い増しは発表の後', t: ev.title.replace(/（.*?）/g, '') + '（' + md(ev.t) + '）が過ぎるまで、残りの買い増しは待つ' });
+    return Object.assign(o, mk(cash), { k: 'buy', part: 2 }); }
+  let at = -1; for (let i = n - 1; i >= n - 4; i--) if (d.c[i] > hh(i)) { at = i; break; }
+  const live = at >= 0 && c > hh(at);
+  if (mm >= LEV_ON && live && !ev) return Object.assign(o, mk(cash / 2), { k: 'buy', part: 1, brk: d.t[at] + DAY, lv: hh(at) });
+  if (mm >= LEV_ON && live) return Object.assign(o, { k: 'wait', head: '買い増しは発表の後', t: ev.title.replace(/（.*?）/g, '') + '（' + md(ev.t) + '）が過ぎるまで、買い増しは待つ' });
+  const need = []; if (!(mm >= LEV_ON)) need.push('中期の判定が75以上（今 ' + (ok(mm) ? Math.round(mm) : '—') + '）'); need.push('BTCの朝9時の終値が20日の高値 ' + usd(next) + ' を超える（今の終値 ' + usd(c) + '、あと ' + pc(next / c - 1) + '）');
+  return Object.assign(o, mk(cash / 2), { k: 'wait', head: '買い増しは待つ', need, t: '現金 ' + usd(cash) + ' は、まだ使わない。次がそろった夜に、半分の ' + usd(cash / 2) + ' で ' + sym + ' を買う' });
+}
+function p4AddItems() { const a = p4Add(); if (!a) return [];
+  if (a.k === 'wait') return [{ lv: 'info', t: a.t, sub: a.need || undefined }];
+  return [{ lv: 'buy', t: '買い増し（' + a.part + '回目／2回）：' + a.sym + ' を ' + usd(a.amt) + ' 分' + (ok(a.n) ? '、約' + a.n.toLocaleString('en-US') + '株（目安 ' + usd2(a.px) + '）' : ''), sub: ['次の米国の通常取引（日本時間23:30〜。土日なら月曜の夜）で、売り気配に近い指値で買う', '買ったら「関連株」タブに「確認買い」で記録する（現金は自動で引かれます）', a.part === 1 ? '残りの半分は、14日後も中期の判定が75以上なら使う' : 'これで買い増しは終わり'] }]; }
 function p4Off() { return p4MM() < LEV_OFF; }
 function p4H20() { const d = S.d; if (!d) return NaN; const n = d.c.length; let h = 0; for (let k = n - 20; k < n; k++) h = Math.max(h, d.h[k]); return h; }   /* 次の朝9時の終値で超えるべき線 */
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
@@ -865,7 +889,7 @@ function planAheadCard() { // 月曜から先の予定を、日付順に。今�
   const ex = po ? po.exp : lo ? lo.exp : null;
   if (!p4On() && !P3 && ex && !ladderLots().length) items.push([ex - 7 * 36e5, fmt(ex - 9 * 36e5) + ' 夜〜翌朝6時', '1本目の期限の日。届いていなければ、引成（引けに成行）で買う。アプリと通知でも知らせます']);
   items.sort((a, b) => a[0] - b[0]);
-  const ifs = p4On() ? [['中期の判定が20未満になったら', 'その夜の通常取引で、MSTU→MSTR、CONL→COINに替える（ASSTは売らない）。替えた後は、中期75以上で2倍に戻す。アプリと通知で知らせる'], ['20日の高値（今 ' + usd(p4H20()) + '）を朝9時の終値で抜けたら', '上がり始めの先触れ。やることはないが、3〜14日後に上がっていた割合が58〜60%（ふつうの日は53〜54%）'], ['上がったら', '何もしない。' + (ok(p4BE()) ? 'BTCが約' + usd(Math.round(p4BE() / 500) * 500) + 'を超えると、MSTUが買値に戻る目安。' : '') + '上がり始めの確認（中期75）が出ても、もう2倍なのでやることはない'], ['揉み合いなら', '何もしない。値段を見すぎない'], ['天井の時期（2029年ごろの見込み）', 'アプリの出口の合図で、分けて売る']] : P3 ? [['下がったら', '①MSTRと②MSTUの指値が届く。届いたら「今日やること」のボタンを押すだけ'], ['上がったら', '指値は届かない。その分は12/2〜12/10に回して、材料で下げなければ12/10の夜に買う。上がり始めの確認（中期75）が出たら、MSTRも全部MSTUへ'], ['BTCの朝9時の終値が' + usd(P3.stop) + 'を割ったら', 'その夜に、MSTUを全部MSTRに替える（MSTRは売らない）。アプリに警報が出る'], ['横ばいなら', '指値を置いたまま待つ。12/10の夜までに使い切る']] : [['下がったら', '2〜4本目の指値が順に届く。届いたらアプリで記録するだけ。損切りはしない'], ['上がったら', '1本目は期限に成行で買い、2〜4本目は置いたまま。上がり始めの確認（中期75）が出たら、残りの指値を取り消して確認買いと2倍への切り替え。アプリと通知で知らせます'], ['分かれ目（' + (S.rt ? usd(S.rt.level) : '前の底の3%下') + '）を終値で割ったら', '慌てて売らない。買い下がりの指値が届きやすくなる局面。2倍は持たない'], ['12/10以降に条件がそろったら', '「今どこ？」の「2倍の狙い方」の3つ（材料が過ぎた・分かれ目の上・直前20日の高値の上抜け）がそろえば、一部をMSTUで狙う。割ったらMSTRへ']];
+  const ifs = p4On() ? [['中期の判定が20未満になったら', 'その夜の通常取引で、MSTU→MSTR、CONL→COINに替える（ASSTは売らない）。替えた後は、中期75以上で2倍に戻す。アプリと通知で知らせる'], ['20日の高値（今 ' + usd(p4H20()) + '）を朝9時の終値で抜けたら', '現金があれば、中期75以上のときに限り半分で買い増す。現金がなければやることはない。中期75以上で抜けた31回は30日後に77%が上。中期を見ない場合は、3〜14日後に上がっていた割合が58〜60%（ふつうの日は53〜54%）'], ['上がったら', '何もしない。' + (ok(p4BE()) ? 'BTCが約' + usd(Math.round(p4BE() / 500) * 500) + 'を超えると、MSTUが買値に戻る目安。' : '') + '上がり始めの確認（中期75）が出ても、もう2倍なのでやることはない'], ['揉み合いなら', '何もしない。値段を見すぎない'], ['天井の時期（2029年ごろの見込み）', 'アプリの出口の合図で、分けて売る']] : P3 ? [['下がったら', '①MSTRと②MSTUの指値が届く。届いたら「今日やること」のボタンを押すだけ'], ['上がったら', '指値は届かない。その分は12/2〜12/10に回して、材料で下げなければ12/10の夜に買う。上がり始めの確認（中期75）が出たら、MSTRも全部MSTUへ'], ['BTCの朝9時の終値が' + usd(P3.stop) + 'を割ったら', 'その夜に、MSTUを全部MSTRに替える（MSTRは売らない）。アプリに警報が出る'], ['横ばいなら', '指値を置いたまま待つ。12/10の夜までに使い切る']] : [['下がったら', '2〜4本目の指値が順に届く。届いたらアプリで記録するだけ。損切りはしない'], ['上がったら', '1本目は期限に成行で買い、2〜4本目は置いたまま。上がり始めの確認（中期75）が出たら、残りの指値を取り消して確認買いと2倍への切り替え。アプリと通知で知らせます'], ['分かれ目（' + (S.rt ? usd(S.rt.level) : '前の底の3%下') + '）を終値で割ったら', '慌てて売らない。買い下がりの指値が届きやすくなる局面。2倍は持たない'], ['12/10以降に条件がそろったら', '「今どこ？」の「2倍の狙い方」の3つ（材料が過ぎた・分かれ目の上・直前20日の高値の上抜け）がそろえば、一部をMSTUで狙う。割ったらMSTRへ']];
   return '<section class="card qcard" id="c-ahead"><h2>これからの予定（あなたの場合）' + qBtn() + '</h2><ol class="ahead">' + items.slice(0, 10).map(x => '<li><b>' + esc(x[1]) + '</b><span>' + esc(x[2]) + '</span></li>').join('') + '</ol><h3>値動きごとの動き方</h3><ul class="wh">' + ifs.map(x => '<li class="ref"><b>' + esc(x[0]) + '</b><small>' + esc(x[1]) + '</small></li>').join('') + '</ul><p class="sub">どの場合も、アプリと通知が「今日やること」を出します。毎朝9時20分以降に開いて、上から順にやれば大丈夫です。</p></section>';
 }
 function todoCard() { // 画面を開いて最初に見る場所：今日やることを番号で並べる
@@ -874,8 +898,9 @@ function todoCard() { // 画面を開いて最初に見る場所：今日やる�
   const p3on = !!p3Plan();
   if (p4On()) { const c = S.d.c[S.d.c.length - 1], qa = S.q && S.q.ASST ? S.q.ASST.px : NaN, mm = p4MM(), h20 = p4H20();
     if (p4Off()) items.push({ lv: 'alarm', t: '中期の判定が' + Math.round(mm) + 'まで下がりました（20未満）。2倍のままなら、今夜の通常取引で、MSTU→MSTR、CONL→COINに替える' });
-    else items.push({ lv: 'info', t: '今日は何もしなくていい日です。持っているものはそのまま。逃げる合図：中期の判定が20未満（今 ' + (ok(mm) ? Math.round(mm) : '—') + '）', sub: ['先に知らせる線：20日の高値 ' + usd(h20) + ' を朝9時の終値で上抜け（今の終値 ' + usd(c) + '、あと ' + pc(h20 / c - 1) + '）', 'MSTUの買値（平均$' + P4.mstuCost.toFixed(2) + '）に戻る目安：' + (ok(p4BE()) ? 'BTC 約' + usd(Math.round(p4BE() / 500) * 500) + '（今から ' + pc(p4BE() / S.price - 1, 0) + '。時間がかかるほど目減りで上にずれる）' : '株価が取れないため計算できません'), 'ASST 22株（平均$' + P4.asst.c.toFixed(2) + (ok(qa) ? '、最新 $' + qa.toFixed(2) : '') + '）は売らない', '売るのは天井の時期（アプリが知らせる）'] });
+    else items.push({ lv: 'info', t: '' + (p4Add() ? '持っている株はそのまま。' : '今日は何もしなくていい日です。持っているものはそのまま。') + '逃げる合図：中期の判定が20未満（今 ' + (ok(mm) ? Math.round(mm) : '—') + '）', sub: ['先に知らせる線：20日の高値 ' + usd(h20) + ' を朝9時の終値で上抜け（今の終値 ' + usd(c) + '、あと ' + pc(h20 / c - 1) + '）', 'MSTUの買値（平均$' + P4.mstuCost.toFixed(2) + '）に戻る目安：' + (ok(p4BE()) ? 'BTC 約' + usd(Math.round(p4BE() / 500) * 500) + '（今から ' + pc(p4BE() / S.price - 1, 0) + '。時間がかかるほど目減りで上にずれる）' : '株価が取れないため計算できません'), 'ASST 22株（平均$' + P4.asst.c.toFixed(2) + (ok(qa) ? '、最新 $' + qa.toFixed(2) : '') + '）は売らない', '売るのは天井の時期（アプリが知らせる）'] });
   }
+  if (p4On() && !p4Off()) { const ai = p4AddItems(); if (ai.length) items.unshift(...ai); }
   if (S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down') && (S.hold || []).some(h => h.a === 'sell' || h.a === 'trim')) items.push({ lv: 'warn', t: 'ASST ' + P4.asst.q + '株も、' + (S.below200 || S.cyc.phase === 'down' ? '売る' : '分けて売っていく') });
   p3Items().forEach(x => items.push(x)); if (!p3on && !p4On() && LS.get('bet', null)) betItems().forEach(x => items.push(x));
   (S.hold || []).filter(h => h.a === 'relev').forEach(h => items.push({ lv: 'buy', t: h.p.sym + (h.p.qty ? ' ' + h.p.qty.toLocaleString('en-US') + '株' : '') + ' → 売って ' + LEVOF[prefUnd(h.p.sym)] + ' に替える（上向きを確認したので2倍に戻す）' }));
@@ -1755,7 +1780,7 @@ function bottomGauge() {
   return ws ? { g: tot / ws, parts, extra, hist } : null;
 }
 function stageOf() { // まだ／準備／買い の3段階
-  if (p4On()) { const mm = p4MM(); return mm >= LEV_ON ? { k: 'up', name: '上向き確認', cls: 'v-buy', text: '中期の判定が' + Math.round(mm) + 'で、上向きを確認しています。現金は使い切っているので、新しく買うものはありません。2倍のまま持ちます。' } : mm < LEV_OFF ? { k: 'off', name: '1倍で守る', cls: 'v-avoid', text: '中期の判定が' + Math.round(mm) + '（20未満）です。2倍は1倍に替えて持つ時期です。' } : { k: 'mid', name: '持ち続ける', cls: 'v-wait', text: '中期の判定は' + (ok(mm) ? Math.round(mm) : '—') + 'です。75以上で上向きの確認、20未満で2倍を1倍に替えます。' }; }
+  if (p4On()) { const mm = p4MM(); return mm >= LEV_ON ? { k: 'up', name: '上向き確認', cls: 'v-buy', text: '中期の判定が' + Math.round(mm) + 'で、上向きを確認しています。2倍のまま持ちます。' + (p4Add() ? p4Add().k === 'buy' ? '買い増しの合図も出ています。' : p4Add().t + '。' : '現金は使い切っているので、新しく買うものはありません。') } : mm < LEV_OFF ? { k: 'off', name: '1倍で守る', cls: 'v-avoid', text: '中期の判定が' + Math.round(mm) + '（20未満）です。2倍は1倍に替えて持つ時期です。' } : { k: 'mid', name: '持ち続ける', cls: 'v-wait', text: '中期の判定は' + (ok(mm) ? Math.round(mm) : '—') + 'です。75以上で上向きの確認、20未満で2倍を1倍に替えます。' }; }
   const p = S.plan, m = S.R.hz.m.pct, ph = S.cyc ? S.cyc.phase : null, inPhase = ph === 'bottom' || ph === 'recover';
   if (p && p.a === 'buy') return { k: 'buy', name: '買い', cls: 'v-buy', text: '買い判定が出ています。上の「今日どうするか」のとおりに買ってください。' };
   if (p && p.a === 'ladder') return { k: 'ladder', name: '買い下がり', cls: 'v-buy', text: '買い下がりを始める合図が出ています。' };
@@ -2014,7 +2039,8 @@ function todayCard() {
     const st4 = mm < LEV_OFF && lev2 ? ['v-avoid', '1倍に替える日', '中期の判定が' + Math.round(mm) + 'まで下がりました（20未満）。今夜の通常取引で、MSTU→MSTR、CONL→COINに替えます。']
       : mm < LEV_OFF ? ['v-wait', '1倍で持つ', '中期の判定は' + Math.round(mm) + 'です。2倍に戻すのは、中期の判定が75以上になった日です。']
       : mm >= LEV_ON && !lev2 ? ['v-buy', '2倍に戻す日', '中期の判定が' + Math.round(mm) + 'になり、上向きを確認しました。今夜の通常取引で、MSTR→MSTU、COIN→CONLに戻します。']
-      : ['v-buy', '持ち続ける', '現金はもう使い切っていて、新しく買うものはありません。中期の判定が20未満にならない限り、MSTU・CONL・ASSTはそのまま持ちます（今 ' + (ok(mm) ? Math.round(mm) : '—') + '）。'];
+      : (p4Add() || {}).k === 'buy' ? ['v-buy', '買い増しの合図', p4AddItems()[0].t + '。中期の判定が75以上で、20日の高値を終値で上抜けました。今ある株はそのまま持ちます。']
+      : ['v-buy', '持ち続ける', (p4Add() ? p4Add().t + (p4Add().need ? '（' + p4Add().need.join('、') + '）' : '') + '。' : '現金は使い切っていて、新しく買うものはありません。') + '中期の判定が20未満にならない限り、MSTU・CONL・ASSTはそのまま持ちます（今 ' + (ok(mm) ? Math.round(mm) : '—') + '）。'];
     return '<section class="today">' + cycleStrip() + '<h1 class="' + st4[0] + '">' + st4[1] + '</h1><p class="today-lead">' + st4[2] + '</p>' +
       (rows ? '<details class="more-in"><summary>MSTR・COIN・MSTU・CONLの今の値段</summary>' + rows + '</details>' : '') + sessionStrip() + '</section>'; }
   { const sl = (S.hold || []).filter(h => h.a === 'sell' || h.a === 'trim'); if (sl.length && S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down')) return '<section class="today">' + cycleStrip() + '<h1 class="v-avoid">' + (sl.some(h => h.a === 'sell') ? '売る' : '分けて売る') + '</h1><p class="today-lead">' + esc(sl[0].why[0] || '') + '</p>' + (rows ? '<details class="more-in"><summary>MSTR・COIN・MSTU・CONLの今の値段</summary>' + rows + '</details>' : '') + sessionStrip() + '</section>'; }

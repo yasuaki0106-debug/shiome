@@ -72,7 +72,9 @@ if (prev && prev.d !== key) {
   if (rec.conf && !prev.conf) msgs.push(['上がり始めを確認しました（中期75以上）', '中期の判定が' + rec.m + 'で、上向きを確認しました。もう2倍で持っているなら、やることはありません。', 'white_check_mark']);
   { // 20日の高値を、朝9時の終値で上抜けた最初の朝
     const hh = i => { let h = 0; for (let j = i - 20; j < i; j++) h = Math.max(h, d.h[j]); return h; }, h0 = hh(last), h1 = hh(last - 1);
-    if (price > h0 && !(d.c[last - 1] > h1)) msgs.push(['20日の高値を終値で上抜けました', 'BTCの朝9時の終値 ' + usd(price) + ' が、直前20日の高値 ' + usd(h0) + ' を超えました。過去は、3〜14日後に上がっていた割合が58〜60%（ふつうの日は53〜54%）。もう2倍で持っているなら、やることはありません。', 'chart_with_upwards_trend']); }
+    if (price > h0 && !(d.c[last - 1] > h1)) msgs.push(rec.m >= 75 && (rec.ph === 'bottom' || rec.ph === 'recover' || rec.ph === 'up')
+      ? ['買い増しの合図', 'BTCの朝9時の終値 ' + usd(price) + ' が直前20日の高値 ' + usd(h0) + ' を超え、中期の判定も' + rec.m + '（75以上）です。現金があれば、次の米国の通常取引（23:30〜、土日なら月曜の夜）で半分を使います。金額と株数はアプリの「今日やること」に出ます。過去31回は、14日後に71%、30日後に77%が上（ふつうの日は54%・57%）。今年9/21のように外れて大きく下げた回もあります。現金がなければ、やることはありません。', 'moneybag']
+      : ['20日の高値を終値で上抜けました', 'BTCの朝9時の終値 ' + usd(price) + ' が、直前20日の高値 ' + usd(h0) + ' を超えました。ただ、中期の判定は' + rec.m + 'で75に届いていないので、買い増しの合図ではありません（この形の過去20回は、14日後に上がっていたのは40%）。', 'chart_with_upwards_trend']); }
   if (rec.lev === 'off' && prev.lev !== 'off') msgs.push(['2倍の玉は元の株へ', '中期の判定が' + rec.m + 'まで崩れました（20未満）。今夜の通常取引（23:30〜、土日なら月曜の夜）で、MSTU→MSTR、CONL→COINに替えます。ASSTはそのままです。', 'warning']);
   if (rec.lev === 'on' && prev.lev !== 'on') msgs.push(['2倍に戻せます', '中期の判定が' + rec.m + 'まで戻りました（75以上）。1倍に替えていた分があれば、今夜の通常取引（23:30〜）で MSTR→MSTU、COIN→CONL に戻します。もう2倍ならそのままです。', 'arrow_up']);
   if (rec.rt === 'broke' && prev.rt !== 'broke') msgs.push(['前の安値を割りました', 'BTCの終値 ' + usd(price) + ' が、前の安値の3%下 ' + usd(rt.lv) + ' を割りました。過去はこの後さらに下げてから底を付けています。', 'rotating_light']);
