@@ -55,7 +55,7 @@ const LOADERS = {
     throw lastErr;
   },
   async bitstamp() {
-    return (await loadCsv()).filter(p => p[0] >= '2014-01-01').map(p => [Date.parse(p[0] + 'T00:00:00Z'), +p[1], +p[2], +p[3], +p[4], +p[5]]);
+    return (await loadCsv()).filter(p => p[0] >= '2012-01-01').map(p => [Date.parse(p[0] + 'T00:00:00Z'), +p[1], +p[2], +p[3], +p[4], +p[5]]);
   },
   async kraken() {
     const j = await jget('https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1440');
@@ -63,31 +63,40 @@ const LOADERS = {
     return j.result[key].map(x => [x[0] * 1000, +x[1], +x[2], +x[3], +x[4], +x[6]]);
   }
 };
+async function liveCandle(rows) { // 今日の作りかけの足。判定には使わない（今の値段と、暫定の速報だけ）。出来高は取引所で桁が違うので、Bitstampの20日平均×経過時間で置く
+  const t0 = rows[rows.length - 1][0] + DAY, now = Date.now(); if (now < t0 || now >= t0 + DAY) return null;   // CSVに今朝の足がまだ無いときは足さない（他の取引所の確定足を混ぜない）
+  const v20 = rows.slice(-20).reduce((a, r) => a + r[5], 0) / 20 * Math.min(1, (now - t0) / DAY);
+  for (const host of ['https://data-api.binance.vision', 'https://api.binance.com']) { try { const k = await jget(host + '/api/v3/klines?symbol=BTCUSDT&interval=1d&limit=1', 8000); if (Array.isArray(k) && k.length && +k[0][0] === t0) return [t0, +k[0][1], +k[0][2], +k[0][3], +k[0][4], v20]; } catch (e) { /* 次へ */ } }
+  try { const j = await jget('research/live.json?t=' + Math.floor(now / 6e5), 15000), h = (j.h1 || []).filter(x => x[0] * 1000 >= t0); if (h.length && j.price > 0 && now - Date.parse(j.at) < 3 * 36e5) return [t0, h[0][1], Math.max(j.price, ...h.map(x => x[2])), Math.min(j.price, ...h.map(x => x[3])), j.price, v20]; } catch (e) { /* なし */ }
+  return null;
+}
 async function loadDaily() {
-  const cache = LS.get('daily', null), pref = S.cfg.src;
-  const order = pref === 'bitstamp' ? ['bitstamp', 'binance', 'kraken'] : pref === 'binance' ? ['binance', 'bitstamp', 'kraken'] : ['binance', 'bitstamp', 'kraken'];
-  const errs = [];
-  for (const src of order) {
-    try {
-      const fresh = src === 'bitstamp' && cache && cache.src === src && Date.now() - cache.at < 36e5;
-      const rows = fresh ? cache.rows : await LOADERS[src](cache && cache.src === src ? cache.rows : null);
-      if (rows && rows.length > 300) {
-        const at = fresh ? cache.at : Date.now();
-        if (!fresh) LS.set('daily', { src, rows, at });
-        S.status.price = { ok: true, name: '価格・出来高', note: SRCNAME[src] + '、' + rows.length + '日分' + (errs.length ? '（' + errs.join('、') + ' は取得できず切り替え）' : '') };
-        return { src, rows, at, live: true };
-      }
-      errs.push(SRCNAME[src]);
-    } catch (e) { errs.push(SRCNAME[src]); }
+  /* 2026-12-26：判定の土台は「Bitstampの確定した日足（data/btc-usd-daily.csv、2012年〜）」だけにした。毎朝の通知・記録・過去の検証と同じデータ。
+     以前はBinanceの日足＋DVOL＋資金調達率で計算していて、出来高の違いで中期の判定が通知と食い違う日が1割ほどあった（20／75の境目で動く決まりなので、1つにそろえる） */
+  const cache = LS.get('daily', null), okC = cache && cache.src === 'bitstamp' && cache.v === 2 && cache.rows && cache.rows.length > 2000, errs = [];
+  try {
+    const due = okC && Date.now() >= cache.rows[cache.rows.length - 1][0] + 2 * DAY;   // 新しい足が出ているはずの時刻を過ぎたら、控えは使わず取りに行く
+    const fresh = okC && !due && Date.now() - cache.at < 10 * 60e3;
+    let rows = fresh ? cache.rows : (await LOADERS.bitstamp()).filter(r => r[0] + DAY <= Date.now());
+    if (rows && rows.length > 2000) {
+      const at = fresh ? cache.at : Date.now(); if (!fresh) LS.set('daily', { src: 'bitstamp', v: 2, rows, at });
+      const lv = await liveCandle(rows);
+      S.status.price = { ok: true, name: '価格（判定の土台）', note: 'Bitstampの確定した日足、' + rows.length + '日分（通知・検証と同じ）' + (lv ? '。今の値段は別に取得' : '') };
+      return { src: 'bitstamp', rows: lv ? rows.concat([lv]) : rows, at, live: true };
+    }
+    errs.push('自前の日足');
+  } catch (e) { errs.push('自前の日足'); }
+  if (okC) { S.status.price = { ok: false, name: '価格（判定の土台）', note: '取得できません。' + ymd(cache.at) + ' に保存したデータを表示中' }; return cache; }
+  for (const src of ['binance', 'kraken']) {   // 予備：値段だけは出す。中期の決まり（20／75）は出さない（p4MM が NaN を返す）
+    try { const rows = await LOADERS[src](null); if (rows && rows.length > 300) { S.status.price = { ok: false, name: '価格（判定の土台）', note: '判定の土台の日足が取れず、' + SRCNAME[src] + ' の値段だけ表示中。中期の判定は出せません' }; return { src, rows, at: Date.now(), live: true }; } } catch (e) { /* 次へ */ }
   }
-  if (cache) { S.status.price = { ok: false, name: '価格・出来高', note: '取得できません。' + ymd(cache.at) + ' に保存したデータを表示中' }; return cache; }
   throw new Error('価格データを取得できません。通信環境を確認して、右上の更新ボタンを押してください。');
 }
 const CSV_OWN = 'data/btc-usd-daily.csv', CSV_EXT = 'https://raw.githubusercontent.com/rcaljouw/btc-price-history/main/data/btc-usd-daily.csv';
 async function loadCsv() { // 自分のリポジトリの控えを先に見て、古ければ外部の控えも見る。新しい方を使う
   const parse = txt => txt.trim().split('\n').slice(1).map(l => l.split(',')).filter(p => p.length >= 6 && +p[4] > 0);
   let a = null, b = null;
-  try { a = parse(await tget(CSV_OWN + '?t=' + Math.floor(Date.now() / 36e5))); } catch (e) { /* 自前の控えなし */ }
+  try { a = parse(await tget(CSV_OWN + '?t=' + Math.floor(Date.now() / 3e5))); } catch (e) { /* 自前の控えなし */ }
   const fresh = a && a.length > 2000 && Date.now() - Date.parse(a[a.length - 1][0]) < 2.6 * DAY;
   if (!fresh) { try { b = parse(await tget(CSV_EXT)); } catch (e) { /* 外部も不可 */ } }
   const best = [a, b].filter(x => x && x.length > 2000).sort((x, y) => (x[x.length - 1][0] < y[y.length - 1][0] ? 1 : -1))[0];
@@ -253,10 +262,8 @@ function alignMap(getter) { const d = S.d, a = new Float64Array(d.c.length).fill
 function compute() {
   const d = S.d; if (!d || d.c.length < 300) return;
   const n = d.c.length, now = Date.now();
-  const ex = {
-    dvol: S.dvol ? alignMap(k => S.dvol[k]) : null,
-    fund: S.fund ? alignMap(k => { const o = S.fund.days[k]; return o && o[1] ? o[0] / o[1] : NaN; }) : null
-  };
+  const fundD = S.fund ? alignMap(k => { const o = S.fund.days[k]; return o && o[1] ? o[0] / o[1] : NaN; }) : null;
+  const ex = {};   /* DVOL・資金調達率はスコアに入れない（通知・検証と同じ計算にする）。清算の予兆には fundD を使う */
   S.cyc = null;
   if (S.longRows && S.longRows.length > 2000) {
     const lt = [], lc = [], lastL = S.longRows[S.longRows.length - 1][0];
@@ -274,7 +281,7 @@ function compute() {
   if (S._L && S.longRows) { try { S.cyc = E.cycleInfo(S._L, S._ls, now, S.price); } catch (e) { S.cyc = null; } }
   { const m = S.R.ind.s200; let b = 0; for (let i = n - 14; i < n; i++) if (ok(m[i]) && d.c[i] < m[i]) b++; S.below200 = b >= 14; S.above200 = b === 0; }
   S.agg = aggregateFutures();
-  S.liq = E.analyzeLiq({ oi: S.agg.series || (S.fut && S.fut.oi), fundDaily: ex.fund, fundNow: S.fut ? S.fut.fundNow : NaN, ls: S.agg.ls || (S.fut && S.fut.ls), top: S.fut && S.fut.top }, d, S.price);
+  S.liq = E.analyzeLiq({ oi: S.agg.series || (S.fut && S.fut.oi), fundDaily: fundD, fundNow: S.fut ? S.fut.fundNow : NaN, ls: S.agg.ls || (S.fut && S.fut.ls), top: S.fut && S.fut.top }, d, S.price);
   if (S.liq) { S.liq.agg = S.agg; }
   S.cbp = coinbasePremium();
   S.zones = E.entryZones(d, S.R.ind, S.price, S.opt, S.liq);
@@ -603,8 +610,15 @@ function etfClose(sym, date) { // 元の株の終値と同じ日の終値を使�
   return null;
 }
 function etfAt(sym, btc) { // BTCがその値段のときのETFの目安
-  const e = ETF[sym], an = S.stocks[e.und] && S.stocks[e.und].an, lc = an ? (an.qT && S.q && S.q[sym] ? [null, S.q[sym].px] : etfClose(sym, an.date)) : null; if (!an || !lc) return NaN;
-  const und = stockAt(an, btc) / an.px - 1; return lc[1] * Math.max(0.05, 1 + e.L * und);
+  const e = ETF[sym], an = S.stocks[e.und] && S.stocks[e.und].an; if (!an) return NaN;
+  const q = S.q && S.q[sym], qOk = an.qT && q && q.px > 0 && Math.abs(q.t - an.qT) <= 1800;   // ETFの気配は、元の株の気配と同じ時刻（30分以内）のときだけ基準にする
+  let base = NaN;
+  if (qOk) base = q.px;
+  else { let c0 = etfClose(sym, an.date), u0 = an.px0 || an.px;
+    if (!c0) { const v = S.etf && S.etf[sym], last = v && v.length ? v[v.length - 1] : null, uc = last && an.vmap ? an.vmap.get(last[0]) : NaN; if (last && ok(uc) && uc > 0) { c0 = last; u0 = uc; } }   // ETFの終値が1日遅れているときは、その日の元の株の終値と対にする
+    if (c0) base = c0[1] * Math.max(0.05, 1 + e.L * (an.px / u0 - 1)); }   // 終値から今の基準（時間外の元の株）までの動きを、ETFにも掛ける
+  if (!ok(base)) return NaN;
+  const und = stockAt(an, btc) / an.px - 1; return base * Math.max(0.05, 1 + e.L * und);
 }
 const HOLD = { reinvest: ['1倍で買う', 'v-buy'], relevbuy: ['2倍で買い直す', 'v-buy'], cashwait: ['現金で待つ', 'v-wait'], hold: ['持ち続ける', 'v-buy'], add: ['買い足し可', 'v-buy'], trim: ['一部売る', 'v-wait'], sell: ['売る', 'v-avoid'], switch: ['1倍に乗り換える', 'v-wait'], relev: ['2倍に戻せる', 'v-buy'], na: ['判定できません', 'v-na'] };
 const LEV_OFF = 20, LEV_ON = 75;   // 守りのルール：中期20未満で2倍→元の株、75以上で元の株→2倍（research/protect.js）
@@ -728,7 +742,8 @@ function cashOne(p) { // 売ったお金（現金）。もとの2倍ETFの代わ
 function holdOne(p) {
   if (p.kind === 'cash') return { a: 'na', why: [], now: NaN };
   const e = ETF[p.sym], c = S.cyc, ph = c ? c.phase : null, plan = S.plan, now = etfAt(p.sym, S.price); let a = 'hold'; const why = [];
-  if (!ok(now)) return { a: 'na', why: ['株価データを取得できていません'], now: NaN };
+  if (!ok(now)) { if (e.L > 0 && (ph === 'top' || ph === 'down')) { const a2 = ph === 'top' ? (S.below200 ? 'sell' : 'trim') : (lvOf('m') >= 2 ? 'trim' : 'sell'); return { a: a2, why: [ph === 'top' ? (S.below200 ? '天井圏で、BTCが200日線を2週間下回りました。出口の合図です' : 'サイクルは天井圏。分けて売っていく時期です') : '天井を過ぎた下落期。レバレッジETFは持ち越しません', '株価データは取得できていません（値段はmoomooで確認）'], now: NaN, pl: NaN, alarm: a2 === 'sell' ? '売る合図が出ています' : '分けて売る時期です' }; }
+    return { a: 'na', why: ['株価データを取得できていません'], now: NaN }; }
   if (e.L > 0) {
     if (ph === 'top') { if (S.below200) { a = 'sell'; why.push('天井圏で、BTCが200日線を2週間下回りました。出口の合図です'); } else { a = 'trim'; why.push('サイクルは天井圏（半減期から' + c.day + '日目）。分けて売っていく時期です'); } }
     else if (ph === 'down') { a = lvOf('m') >= 2 ? 'trim' : 'sell'; why.push('天井を過ぎた下落期。レバレッジETFは目減りするので持ち越しません'); }
@@ -757,6 +772,7 @@ function holdOne(p) {
   if (a !== 'switch' && p.keep2x) { try { const all = LS.get('pos', []), k = all.findIndex(x => x.sym === p.sym && x.cost === p.cost && x.qty === p.qty && x.kind === p.kind); if (k >= 0) { delete all[k].keep2x; LS.set('pos', all); } } catch (e2) { /* 次回 */ } }
   if (a === 'switch' && p.keep2x) why.push('あなたは2倍のまま持つと決めています（' + esc(p.keep2x) + '）。上向きがはっきりしたら（中期' + LEV_ON + '以上）、この表示は消えます');
   if (!alarm && a === 'sell' && e.L > 0) alarm = '売る合図が出ています';
+  if (!alarm && a === 'trim' && e.L > 0) alarm = '分けて売る時期です';
   const pl = now / p.cost - 1, days = p.date ? Math.max(0, Math.round((Date.now() - Date.parse(p.date)) / DAY)) : null;
   let decay = null, undRet = null;
   if (p.date && S.etf && S.etf[p.sym] && S.etf[e.und] && e.L !== 1) {
@@ -769,21 +785,20 @@ function holdOne(p) {
   return { a, why, now, pl, plUsd: p.qty ? (now - p.cost) * p.qty : null, days, decay, undRet, need, undNeed: need != null && an ? stockAt(an, S.price) * (1 + need) : null, lim, alarm, line, eb };
 }
 function holdAll() { migrateCash(); return LS.get('pos', []).map((p, i) => p4Adjust(Object.assign({ i, p }, holdOne(p)))); }
-function p4Adjust(h) { // 2026-12-13〜：2倍の玉は中期20未満で1倍へ、逃げた後の1倍の玉は中期75以上で2倍へ戻す
-  if (h.a === 'sell' || h.a === 'trim') return h;   // 売る合図は上書きしない
-  const mm = p4MM();
-  if (p4On() && S.d && ok(mm) && ETF[h.p.sym] && ETF[h.p.sym].L === 1 && ['MSTR', 'COIN'].includes(h.p.sym) && h.p.date >= P4.from) {
-    const lv = h.p.sym === 'MSTR' ? 'MSTU' : 'CONL';
-    return Object.assign(h, mm >= LEV_ON ? { a: 'relev', alarm: false, why: ['中期の判定が' + Math.round(mm) + 'まで戻って、上向きを確認しました。今夜の通常取引で、' + h.p.sym + 'を売って' + lv + 'に戻します'] } : { a: 'hold', alarm: false, why: ['1倍のまま。中期の判定が75以上になったら' + lv + 'に戻す（今 ' + Math.round(mm) + '）'] });
-  }
-  if (!p4On() || !ETF[h.p.sym] || ETF[h.p.sym].L !== 2 || !S.d || !ok(mm)) return h;
-  const und = ETF[h.p.sym].und;
-  if (mm < LEV_OFF) return Object.assign(h, { a: 'switch', alarm: true, why: ['中期の判定が' + Math.round(mm) + 'まで下がりました（20未満）。今夜の通常取引で、' + h.p.sym + 'を売って' + und + 'に替えます'] });
-  return Object.assign(h, { a: 'hold', alarm: h.a === 'switch' ? null : h.alarm, lim: NaN, why: ['2倍のまま持つ。逃げるのは、中期の判定が20未満になった朝（今 ' + Math.round(mm) + '）。割ったら' + und + 'に替える'] });
+function p4Adjust(h) { // 2026-12-13〜：2倍の玉は中期20未満で1倍へ、1倍の玉（MSTR・COIN）は中期75以上で2倍へ戻す。固定の値段の線・想定外ラインは使わない
+  if (h.a === 'sell' || (h.a === 'trim' && S.cyc && S.cyc.phase !== 'up')) return h;   // 天井圏・下落期の売る合図は上書きしない（上昇期の「一部売る」は決まりに無いので出さない）
+  const mm = p4MM(), e = ETF[h.p.sym]; if (!p4On() || !S.d || !e || e.L < 1) return h;
+  if (!ok(mm)) return Object.assign(h, { a: 'na', alarm: null, line: null, lim: NaN, why: ['中期の判定を出せません（判定の土台の日足が取れていません）。朝の通知に従ってください'] });
+  const r = Math.round(mm);
+  if (e.L === 1) { const lv = LEVOF[h.p.sym]; if (!lv) return h;
+    return Object.assign(h, { alarm: null, line: null, lim: NaN }, mm >= LEV_ON ? { a: 'relev', why: ['中期の判定が' + r + 'まで戻って、上向きを確認しました。' + nextRegTxt() + 'で、' + h.p.sym + 'を売って' + lv + 'に戻します'] } : { a: 'hold', why: ['1倍のまま。中期の判定が75以上になったら' + lv + 'に戻す（今 ' + r + '）'] }); }
+  const und = e.und;
+  if (mm < LEV_OFF) return Object.assign(h, { a: 'switch', line: null, lim: NaN, alarm: '中期の判定が' + r + '（20未満）。' + und + ' に替える合図です', why: ['中期の判定が' + r + 'まで下がりました（20未満）。' + nextRegTxt() + 'で、' + h.p.sym + 'を売って' + und + 'に替えます'] });
+  return Object.assign(h, { a: 'hold', alarm: null, line: null, lim: NaN, why: ['2倍のまま持つ。逃げるのは、中期の判定が20未満になった朝（今 ' + r + '）。割ったら' + und + 'に替える'] });
 }
 function howMoomoo(items, p) { // その日にやることに合わせた、moomooでの注文の入れ方
-  if (p4On() && !p4Off()) return '';
-  if (p4On()) return '<details class="more-in hm" open><summary>moomooでの入れ方（今日やること）</summary><ol><li>その夜の米国の通常取引（日本時間23:30〜）で、MSTUを買気配に近い指値で売る</li><li>売れたらすぐ、受け取った金額でMSTRを売気配に近い指値で買う</li><li>CONLも同じように売って、COINを買う（ASSTは売らない）</li><li>終わったら、関連株タブで記録を直す</li></ol><p class="sub">夜間取引（朝10時〜）は気配の差が開きやすいので、通常取引の時間に。成行は使わない。</p></details>';
+  if (p4On()) { const sw = (S.hold || []).filter(h => h.a === 'switch' || h.a === 'relev'), pr = [...new Set(sw.map(h => h.p.sym + '→' + (h.a === 'switch' ? ETF[h.p.sym].und : LEVOF[h.p.sym])))]; if (!sw.length) return '';
+    return '<details class="more-in hm" open><summary>moomooでの入れ方（今日やること）</summary><ol><li>' + esc(nextRegTxt()) + 'に、' + pr.map(x => esc(x.split('→')[0])).join('・') + ' を買気配に近い指値で売る</li><li>売れたらすぐ、受け取った金額で ' + pr.map(x => esc(x.split('→')[1])).join('・') + ' を売気配に近い指値で買う（' + pr.map(esc).join('、') + '）</li><li>終わったら、関連株タブで、売った玉の「売った」に受取額を入れ、買った玉を記録する</li></ol><p class="sub">夜間・プレの時間は気配の差が開きやすいので、通常取引の時間に。成行は使わない。' + (asstQ() > 0 ? 'ASSTは替えない。' : '') + '</p></details>'; }
   if (p3Plan()) { const P = p3Plan(), H2 = [['① MSTRと ② MSTUの指値', ['注文方法「指値」、値段と株数は「今日やること」のとおり', '取引時間「24時間取引」（平日の朝10時からの夜間取引でも約定する）', '期間「期間指定（GTD）」で、期限を米国の' + P.mstuUntil.slice(5).replace('-', '/') + 'に', '「本日中」で入れると、その日の米国20時（日本時間の朝10時）で消えて、夜間に引き継がれない', '入れたら「今日やること」のボタンを押す']], ['③ 12/2〜12/10に買う時', ['米国の通常取引（日本時間23:30〜）で、売気配に近い指値（成行は使わない）']], ['逃げる時（BTCの終値が' + usd(P.stop) + 'を割った日）', ['その夜の通常取引で、MSTUを買気配に近い指値で売り、売れたらすぐMSTRを売気配に近い指値で買う']]];
     return '<details class="more-in hm"><summary>moomooでの入れ方</summary>' + H2.map(h => '<p class="hm-h">' + esc(h[0]) + '</p><ol>' + h[1].map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>').join('') + '<p class="sub">画面の名前はmoomooの更新で変わることがあります。</p></details>'; }
   const H = [], lo = p && p.a === 'ladder' && !placedOrders() ? ladderOrders(p) : null, po = placedOrders();
@@ -794,6 +809,7 @@ function howMoomoo(items, p) { // その日にやることに合わせた、moom
   if (!H.length) return '';
   return '<details class="more-in hm"><summary>moomooでの入れ方</summary>' + H.map(h => '<p class="hm-h">' + esc(h[0]) + '</p><ol>' + h[1].map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>').join('') + '<p class="sub">逆指値やトリガー注文は使いません（この買い方は損切りを置かない決まりのため）。想定外ラインや節目は、アプリの通知かmoomooの価格アラートで知らせを受けて、自分で判断してください。画面の名前はmoomooの更新で変わることがあります。</p></details>';
 }
+function hk(t) { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return 'k' + h; }
 function doneSet() { const k = 'done.' + dkey(Date.now()); return new Set(LS.get(k, [])); }
 const BET_DEFAULT = { amt: [590, 590], until: '2026-11-28', addDate: '2026-12-02', addAmt: 1185, stop: 58500 };
 function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（入れたら固定）。1本目は今朝の終値の1.5%下（撤退の線の2.5%上より下には置かない）、2本目は撤退の線の1%上に当たるMSTUの値段
@@ -802,43 +818,66 @@ function betOrders(b) { // 指値は毎朝9時の確定値で計算し直す（�
   return lv.map((x, k) => { const px = etfAt('MSTU', x); return ok(px) && px > 0 ? [Math.round(px * 100) / 100, Math.floor(b.amt[k] / px), x] : null; }).filter(Boolean);
 }
 const APP_VER = 'v134';
-const P4 = { from: '2026-11-23', mstuCost: 12.52, asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
+const P4 = { from: '2026-11-23', asst: { q: 22, c: 17.33 } };   /* 2026-11-23：現金を全部使って、MSTU 325株（平均$12.52）・CONL 4,369株（平均$4.48）・ASST 22株（平均$17.33）を持つ形に。逃げる線はBTCの朝9時の終値$58,500（割ったらMSTU→MSTR、CONL→COIN） */
+function p4Era() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z'); }   // 2026-11-23以降：買い下がり・確認買いの古い案内は、どの時期でも出さない
+function exitBase(c) { return c.day < 600 ? c.cur.h : c.nextHalving; }   // 出口の基準になる半減期：半減期の後600日目までは「今のサイクルの半減期」、それ以降は「次の半減期」
 function p4On() { return Date.now() >= Date.parse(P4.from + 'T00:00:00Z') && !(S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down')); }   // 天井圏・下落期に入ったら、出口のルール（分けて売る・200日線）に任せる
 /* 2026-12-13：固定の逃げる線（$58,500）をやめた。底が$40,782まで下がって線が付いてこなかったため。
    2倍の玉は「中期20未満で1倍へ」、1倍の玉は「中期75以上で2倍へ」（元からの検証済みのルール LEV_OFF・LEV_ON）。
    先に知らせる線は、新しい底に付いてくる「20日の高値（ヒゲ）を朝9時の終値で上抜け」 */
-function p4MM() { return S.R && S.R.hz && S.R.hz.m && ok(S.R.hz.m.pct) ? S.R.hz.m.pct : NaN; }
+function p4MM() { return S.src === 'bitstamp' && S.R && S.R.hz && S.R.hz.m && ok(S.R.hz.m.pct) ? S.R.hz.m.pct : NaN; }   // 土台のデータが違うときは出さない
+function dataNote() { // 判定がいつの朝のものか。古い・土台が違うときに知らせる
+  const d = S.d; if (!d || !d.c.length) return null; const n = d.c.length, at = d.t[n - 1] + DAY, late = Date.now() - (at + DAY);
+  if (S.src !== 'bitstamp') return { lv: 'warn', t: '判定の土台の日足が取れていません。中期の判定は出せないので、朝の通知の内容に従ってください（右上の更新で取り直せます）' };
+  if (late < 0) return null;
+  if (late < 75 * 60e3) return { lv: 'info', t: '今朝9時の足は、まだ届いていません（9時20分ごろに更新）。下の判定は、きのうの朝9時の終値（' + usd(d.c[n - 1]) + '）までのものです' };
+  return { lv: 'warn', t: 'データの更新が遅れています。下の判定は ' + md(at) + ' 朝9時の終値（' + usd(d.c[n - 1]) + '）までのものです。それより後の足が、まだ入っていません（' + (late < 36 * 36e5 ? Math.max(1, Math.round(late / 36e5)) + '時間' : Math.floor(late / DAY) + '日') + '遅れ）。朝の通知も遅れているはずです' };
+}
 function p4BE() { // MSTUが買値に戻るときのBTC（目減りは無視した目安）：MSTU＝MSTRの2倍なので、必要なMSTRの上げは √(買値÷今)−1
   const px = priceNow('MSTU'), an = S.stocks && S.stocks.MSTR && S.stocks.MSTR.an; if (!ok(px) || !an || !ok(S.price)) return NaN;
-  return S.price * (1 + (Math.sqrt(P4.mstuCost / px) - 1) / an.beta); }
-/* 2026-12-26：現金を足したときの買い増し。中期75以上＋20日の高値を朝9時の終値で上抜け → 現金の半分、14日後も75以上なら残り。
-   過去（2014年〜、底値圏〜回復期、31回）：14日後に上71%・30日後に上77%（ふつうの日54%・57%）。上抜けから4日以内で、まだ線の上なら有効（土曜の朝の合図を月曜の夜に買えるように） */
-const P4ADD_FROM = '2026-12-26', P4ADD_MIN = 10;
+  const cost = mstuCost(); if (!ok(cost) || !(an.beta > 0.3)) return NaN;   // MSTUを持っていない・連動が弱すぎるときは出さない
+  return S.price * (1 + (Math.sqrt(cost / px) - 1) / an.beta); }
+/* 2026-12-26：持ち物の状態を1か所で数える（2倍の玉・1倍の玉）。案内の文は必ずここから作る（持っていない株の名前を出さない） */
+function p4Lots() { const a = (LS.get('pos', []) || []).filter(p => p.kind !== 'cash' && ETF[p.sym]), two = a.filter(p => ETF[p.sym].L === 2), one = a.filter(p => ETF[p.sym].L === 1), u = x => [...new Set(x.map(p => p.sym))];
+  return { all: a, two, one, s2: u(two), s1: u(one) }; }
+function asstQ() { const v = LS.get('asst', null); return v == null ? P4.asst.q : Math.max(0, +v || 0); }   // ASSTは玉として記録できないので、株数だけ別に持つ（売ったら0）
+function mstuCost() { const m = p4Lots().two.filter(p => p.sym === 'MSTU' && p.qty > 0), q = m.reduce((a, p) => a + p.qty, 0); return q > 0 ? m.reduce((a, p) => a + p.cost * p.qty, 0) / q : NaN; }
+function nextRegTxt() { // 次に注文が通る通常取引（休場日・土日・夏時間を見て、日付と時刻で言う）
+  const sg = usSegments(Date.now(), 16).find(x => x.k === 'reg'); if (!sg) return '次の米国の通常取引';
+  return sg.live ? '今の通常取引（' + hm(sg.e) + 'まで）' : '次の通常取引（' + mdw(sg.s) + ' ' + hm(sg.s) + '〜）'; }
+/* 乗り換えの途中のお金：2倍↔1倍で「売った」を記録したお金は、替え先を買う分。買い増しに回さない */
+function swaps() { return (LS.get('swap', []) || []).filter(x => x && x.amt > 0 && Date.now() - x.t < 7 * DAY); }
+function swapAmt() { return Math.min(cashBal(), swaps().reduce((a, x) => a + x.amt, 0)); }
+/* 買い増し（現金があるとき）。合図＝中期75以上で、直近7日以内に「20日の高値を朝9時の終値で初めて上抜けた日」があり、今もその線の上（通知 daily_signal.js の addSig と同じ）。
+   1回目：合図で現金の半分。2回目：1回目から14日以上あけた次の合図で残り。重要な発表の前48時間は待つ。底値圏・回復期だけ（上昇期は、ふつうの日と差がなかった）
+   過去（2014年〜、確認役の計算し直し 2026-12-26）：14日あけて数えた31回は30日後に上77%、あけずに数えた59回は64%、ふつうの日57%。底値圏（半減期から1000日目まで）は6回で、90日後に上は1回 */
+const P4ADD_MIN = 10;
+function addSig(i) { const d = S.d, M = S.R.hz.m.sc.pct, hh = k => { let h = 0; for (let j = k - 20; j < k; j++) h = Math.max(h, d.h[j]); return h; };
+  if (!(M[i] >= LEV_ON)) return null; for (let a = i; a > i - 7; a--) if (d.c[a] > hh(a) && !(d.c[a - 1] > hh(a - 1))) return d.c[i] > hh(a) ? { at: a, lv: hh(a) } : null; return null; }
 function p4Add() {
-  const cash = cashBal(); if (!p4On() || cash < P4ADD_MIN || !S.d || !S.R) return null;
-  const d = S.d, n = d.c.length, mm = p4MM(), c = d.c[n - 1], hh = i => { let h = 0; for (let k = i - 20; k < i; k++) h = Math.max(h, d.h[k]); return h; };
+  const cash = cashBal() - swapAmt(); if (!p4On() || cash < P4ADD_MIN || !S.d || !S.R || !S.cyc) return null;
+  const d = S.d, n = d.c.length, mm = p4MM(), c = d.c[n - 1], ph = S.cyc.phase, next = p4H20(), o = { cash, mm, c, next };
+  if (!ok(mm)) return null;
+  if ((S.hold || []).some(h => h.a === 'relev' || h.a === 'switch')) return Object.assign(o, { k: 'wait', t: '現金 ' + usd(cash) + ' の買い増しは、乗り換えを終えてから' });
+  if (mm < LEV_OFF) return Object.assign(o, { k: 'wait', t: '現金 ' + usd(cash) + ' は使わない。中期の判定が20未満のあいだは、買い増しをしない' });
+  if (ph !== 'bottom' && ph !== 'recover') return Object.assign(o, { k: 'wait', t: '現金 ' + usd(cash) + ' の買い増しの合図は、' + S.cyc.name + 'には出しません（検証で、ふつうの日と差がなかったため）' });
   const sym = buyTicker(), px = priceNow(sym), mk = amt => ({ sym, amt, px, n: ok(px) && px > 0 ? Math.floor(amt / px) : NaN });
-  const prev = LS.get('pos', []).filter(p => p.kind === 'buy' && p.date && p.date >= P4ADD_FROM).map(p => Date.parse(p.date)).sort((a, b) => b - a)[0];
-  const ev = allEvents().filter(e => e.impact >= 3 && e.t > Date.now() && e.t < Date.now() + 2 * DAY)[0], next = p4H20(), o = { cash, mm, c, next };
-  if (prev) { const at = prev + 14 * DAY;
-    if (Date.now() < at) return Object.assign(o, { k: 'wait', head: '残りは' + md(at) + '以降', t: '残りの現金 ' + usd(cash) + ' は、' + md(at) + '以降に中期の判定が75以上なら使う' });
-    if (!(mm >= LEV_ON)) return Object.assign(o, { k: 'wait', head: '買い増しは待つ', t: '残りの現金 ' + usd(cash) + ' は、中期の判定が75以上になるまで待つ（今 ' + Math.round(mm) + '）' });
-    if (ev) return Object.assign(o, { k: 'wait', head: '買い増しは発表の後', t: ev.title.replace(/（.*?）/g, '') + '（' + md(ev.t) + '）が過ぎるまで、残りの買い増しは待つ' });
-    return Object.assign(o, mk(cash), { k: 'buy', part: 2 }); }
-  let at = -1; for (let i = n - 1; i >= n - 4; i--) if (d.c[i] > hh(i)) { at = i; break; }
-  const live = at >= 0 && c > hh(at);
-  if (mm >= LEV_ON && live && !ev) return Object.assign(o, mk(cash / 2), { k: 'buy', part: 1, brk: d.t[at] + DAY, lv: hh(at) });
-  if (mm >= LEV_ON && live) return Object.assign(o, { k: 'wait', head: '買い増しは発表の後', t: ev.title.replace(/（.*?）/g, '') + '（' + md(ev.t) + '）が過ぎるまで、買い増しは待つ' });
-  const need = []; if (!(mm >= LEV_ON)) need.push('中期の判定が75以上（今 ' + (ok(mm) ? Math.round(mm) : '—') + '）'); need.push('BTCの朝9時の終値が20日の高値 ' + usd(next) + ' を超える（今の終値 ' + usd(c) + '、あと ' + pc(next / c - 1) + '）');
-  return Object.assign(o, mk(cash / 2), { k: 'wait', head: '買い増しは待つ', need, t: '現金 ' + usd(cash) + ' は、まだ使わない。次がそろった夜に、半分の ' + usd(cash / 2) + ' で ' + sym + ' を買う' });
+  const st = LS.get('p4add', null), one = st && st.t && Date.now() - st.t < 120 * DAY ? st : null, part = one ? 2 : 1, amt = one ? cash : cash / 2;
+  const ev = allEvents().filter(e => e.impact >= 3 && e.t > Date.now() && e.t < Date.now() + 2 * DAY)[0], sg = addSig(n - 1);
+  if (one && Date.now() < one.t + 14 * DAY) return Object.assign(o, { k: 'wait', t: '残りの現金 ' + usd(cash) + ' は、' + md(one.t + 14 * DAY) + '以降の次の合図（中期75以上＋20日の高値の上抜け）で使う' });
+  if (sg && ev) return Object.assign(o, { k: 'wait', t: '買い増しの合図は出ています。' + ev.title.replace(/（.*?）/g, '') + '（' + md(ev.t) + '）が過ぎるまで待つ' });
+  if (sg) return Object.assign(o, mk(amt), { k: 'buy', part, lv: sg.lv, brk: d.t[sg.at] + DAY });
+  const need = []; if (!(mm >= LEV_ON)) need.push('中期の判定が75以上（今 ' + Math.round(mm) + '）'); need.push('BTCの朝9時の終値が20日の高値 ' + usd(next) + ' を超える（今の終値 ' + usd(c) + '、あと ' + pc(next / c - 1) + '）');
+  return Object.assign(o, mk(amt), { k: 'wait', need, t: (one ? '残りの現金 ' : '現金 ') + usd(cash) + ' は、まだ使わない。次がそろったら、' + (one ? '残り全部' : '半分の ' + usd(amt)) + 'で ' + sym + ' を買う' });
 }
 function p4AddItems() { const a = p4Add(); if (!a) return [];
   if (a.k === 'wait') return [{ lv: 'info', t: a.t, sub: a.need || undefined }];
-  return [{ lv: 'buy', t: '買い増し（' + a.part + '回目／2回）：' + a.sym + ' を ' + usd(a.amt) + ' 分' + (ok(a.n) ? '、約' + a.n.toLocaleString('en-US') + '株（目安 ' + usd2(a.px) + '）' : ''), sub: ['次の米国の通常取引（日本時間23:30〜。土日なら月曜の夜）で、売り気配に近い指値で買う', '買ったら「関連株」タブに「確認買い」で記録する（現金は自動で引かれます）', a.part === 1 ? '残りの半分は、14日後も中期の判定が75以上なら使う' : 'これで買い増しは終わり'] }]; }
+  return [{ lv: 'buy', t: '買い増し（' + a.part + '回目／2回）：' + a.sym + ' を ' + usd(a.amt) + ' 分' + (ok(a.n) ? '、約' + a.n.toLocaleString('en-US') + '株（目安 ' + usd2(a.px) + '）' : ''), sub: [nextRegTxt() + 'で、売り気配に近い指値で買う', '買ったら「関連株」タブに「確認買い」で記録する（現金は自動で引かれます）', a.part === 1 ? '残りの半分は、14日以上あけた次の合図で使う' : 'これで買い増しは終わり', '過去、この合図の30日後に上がっていたのは約3分の2〜4分の3（数え方で64〜77%。ふつうの日は57%）' + (S.cyc.phase === 'bottom' ? '。底値圏のうちは6回だけで、90日後に上がっていたのは1回' : '')] }]; }
+function swapItems() { return swaps().map(x => { const px = priceNow(x.sym), amt = Math.min(x.amt, cashBal()); return { lv: 'buy', t: '売ったお金 ' + usd(amt) + ' で ' + x.sym + ' を買う' + (ok(px) && px > 0 ? '（約' + Math.floor(amt / px).toLocaleString('en-US') + '株、目安 ' + usd2(px) + '）' : ''), sub: [nextRegTxt() + 'で、売り気配に近い指値で買う', '買ったら「関連株」タブで記録する（現金から差し引く）', '買わないと決めたら、関連株タブの「現金を直す」を押すと、この案内は消えます'] }; }); }
 function p4Off() { return p4MM() < LEV_OFF; }
 function p4H20() { const d = S.d; if (!d) return NaN; const n = d.c.length; let h = 0; for (let k = n - 20; k < n; k++) h = Math.max(h, d.h[k]); return h; }   /* 次の朝9時の終値で超えるべき線 */
 const P3_DEFAULT = { amt: [1521, 2357, 582],   /* 2026-11-23：実際の注文（MSTR 19株×$80.07、MSTU 118株×$9.98・127株×$9.29）と、実際の現金$4,460.30に合わせた */ mstuUntil: '2026-11-27', addFrom: '2026-12-02', addTo: '2026-12-10', stop: 58500 };
-function p3Plan() { if (p4On()) return null; const v = LS.get('p3', null); if (v) return Object.assign({}, v, { amt: P3_DEFAULT.amt }); return Date.now() < Date.parse('2026-12-11T00:00:00Z') ? Object.assign({ start: '2026-11-23' }, P3_DEFAULT) : null; }
+function p3Plan() { if (p4On() || Date.now() >= Date.parse('2026-12-11T00:00:00Z')) return null; const v = LS.get('p3', null); if (v) return Object.assign({}, v, { amt: P3_DEFAULT.amt }); return Date.now() < Date.parse('2026-12-11T00:00:00Z') ? Object.assign({ start: '2026-11-23' }, P3_DEFAULT) : null; }
 function p3Items() { // 現金を3つに分ける使い方（利用者が選んだ形）。① MSTRを今買う ② MSTUを指値2本（11/28まで、届かなければ28日の夜に気配で）③ 12/2〜12/10に材料の下げで拾う（下げなければ12/10の夜にMSTU）
   const now = Date.now(), p = p3Plan(), d = S.d, lastC = d ? d.c[d.c.length - 1] : NaN, items = [];
   if (!p) return items;
@@ -889,20 +928,34 @@ function planAheadCard() { // 月曜から先の予定を、日付順に。今�
   const ex = po ? po.exp : lo ? lo.exp : null;
   if (!p4On() && !P3 && ex && !ladderLots().length) items.push([ex - 7 * 36e5, fmt(ex - 9 * 36e5) + ' 夜〜翌朝6時', '1本目の期限の日。届いていなければ、引成（引けに成行）で買う。アプリと通知でも知らせます']);
   items.sort((a, b) => a[0] - b[0]);
-  const ifs = p4On() ? [['中期の判定が20未満になったら', 'その夜の通常取引で、MSTU→MSTR、CONL→COINに替える（ASSTは売らない）。替えた後は、中期75以上で2倍に戻す。アプリと通知で知らせる'], ['20日の高値（今 ' + usd(p4H20()) + '）を朝9時の終値で抜けたら', '現金があれば、中期75以上のときに限り半分で買い増す。現金がなければやることはない。中期75以上で抜けた31回は30日後に77%が上。中期を見ない場合は、3〜14日後に上がっていた割合が58〜60%（ふつうの日は53〜54%）'], ['上がったら', '何もしない。' + (ok(p4BE()) ? 'BTCが約' + usd(Math.round(p4BE() / 500) * 500) + 'を超えると、MSTUが買値に戻る目安。' : '') + '上がり始めの確認（中期75）が出ても、もう2倍なのでやることはない'], ['揉み合いなら', '何もしない。値段を見すぎない'], ['天井の時期（2029年ごろの見込み）', 'アプリの出口の合図で、分けて売る']] : P3 ? [['下がったら', '①MSTRと②MSTUの指値が届く。届いたら「今日やること」のボタンを押すだけ'], ['上がったら', '指値は届かない。その分は12/2〜12/10に回して、材料で下げなければ12/10の夜に買う。上がり始めの確認（中期75）が出たら、MSTRも全部MSTUへ'], ['BTCの朝9時の終値が' + usd(P3.stop) + 'を割ったら', 'その夜に、MSTUを全部MSTRに替える（MSTRは売らない）。アプリに警報が出る'], ['横ばいなら', '指値を置いたまま待つ。12/10の夜までに使い切る']] : [['下がったら', '2〜4本目の指値が順に届く。届いたらアプリで記録するだけ。損切りはしない'], ['上がったら', '1本目は期限に成行で買い、2〜4本目は置いたまま。上がり始めの確認（中期75）が出たら、残りの指値を取り消して確認買いと2倍への切り替え。アプリと通知で知らせます'], ['分かれ目（' + (S.rt ? usd(S.rt.level) : '前の底の3%下') + '）を終値で割ったら', '慌てて売らない。買い下がりの指値が届きやすくなる局面。2倍は持たない'], ['12/10以降に条件がそろったら', '「今どこ？」の「2倍の狙い方」の3つ（材料が過ぎた・分かれ目の上・直前20日の高値の上抜け）がそろえば、一部をMSTUで狙う。割ったらMSTRへ']];
+  const L4 = p4Lots(), tdn = S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down'), be4 = p4BE(), eb4 = S.cyc ? exitBase(S.cyc) : NaN;
+  const ifs = tdn ? [['天井圏のあいだ（半減期から400〜600日目）', '分けて売っていく。新しく買わない'], ['BTCが200日線を2週間下回ったら', '残りも全部売る。アプリと通知で知らせる'], ['下落期に入ったら（600日目〜）', '2倍の株は持ち越さない。残っていれば売る']]
+    : p4On() ? [L4.two.length ? ['中期の判定が20未満になったら', '次の通常取引で、2倍を1倍に替える（' + L4.s2.map(x => x + '→' + ETF[x].und).join('、') + '。ASSTは替えない）。替えた後は、中期75以上で2倍に戻す。アプリと通知で知らせる'] : L4.one.length ? ['中期の判定が75以上になったら', '次の通常取引で、1倍を2倍に戻す（' + L4.s1.filter(x => LEVOF[x]).map(x => x + '→' + LEVOF[x]).join('、') + '）。アプリと通知で知らせる'] : ['株を持っていないあいだ', '現金があれば、買い増しの合図を待つ'],
+      ['20日の高値（今 ' + usd(p4H20()) + '）を朝9時の終値で抜けたら', '現金があれば、中期75以上のときに限り、半分で買い増す（底値圏・回復期だけ）。現金がなければやることはない。過去、この合図の30日後に上がっていたのは約3分の2〜4分の3（ふつうの日は57%）'],
+      ['上がったら', '何もしない。' + (ok(be4) ? 'BTCが約' + usd(Math.round(be4 / 500) * 500) + 'を超えると、MSTUが買値に戻る目安（目減りがあるので、実際はもう少し上）' : '')],
+      ['揉み合いなら', '何もしない。値段を見すぎない'], ['天井の時期（' + (ok(eb4) ? new Date(eb4 + 400 * DAY).getFullYear() + '年' + (new Date(eb4 + 400 * DAY).getMonth() + 1) + '月〜' : '次の半減期の400日後〜') + 'の見込み）', 'アプリの出口の合図で、分けて売る']] : P3 ? [['下がったら', '①MSTRと②MSTUの指値が届く。届いたら「今日やること」のボタンを押すだけ'], ['上がったら', '指値は届かない。その分は12/2〜12/10に回して、材料で下げなければ12/10の夜に買う。上がり始めの確認（中期75）が出たら、MSTRも全部MSTUへ'], ['BTCの朝9時の終値が' + usd(P3.stop) + 'を割ったら', 'その夜に、MSTUを全部MSTRに替える（MSTRは売らない）。アプリに警報が出る'], ['横ばいなら', '指値を置いたまま待つ。12/10の夜までに使い切る']] : [['下がったら', '2〜4本目の指値が順に届く。届いたらアプリで記録するだけ。損切りはしない'], ['上がったら', '1本目は期限に成行で買い、2〜4本目は置いたまま。上がり始めの確認（中期75）が出たら、残りの指値を取り消して確認買いと2倍への切り替え。アプリと通知で知らせます'], ['分かれ目（' + (S.rt ? usd(S.rt.level) : '前の底の3%下') + '）を終値で割ったら', '慌てて売らない。買い下がりの指値が届きやすくなる局面。2倍は持たない'], ['12/10以降に条件がそろったら', '「今どこ？」の「2倍の狙い方」の3つ（材料が過ぎた・分かれ目の上・直前20日の高値の上抜け）がそろえば、一部をMSTUで狙う。割ったらMSTRへ']];
   return '<section class="card qcard" id="c-ahead"><h2>これからの予定（あなたの場合）' + qBtn() + '</h2><ol class="ahead">' + items.slice(0, 10).map(x => '<li><b>' + esc(x[1]) + '</b><span>' + esc(x[2]) + '</span></li>').join('') + '</ol><h3>値動きごとの動き方</h3><ul class="wh">' + ifs.map(x => '<li class="ref"><b>' + esc(x[0]) + '</b><small>' + esc(x[1]) + '</small></li>').join('') + '</ul><p class="sub">どの場合も、アプリと通知が「今日やること」を出します。毎朝9時20分以降に開いて、上から順にやれば大丈夫です。</p></section>';
 }
 function todoCard() { // 画面を開いて最初に見る場所：今日やることを番号で並べる
   const p = S.plan; if (!p) return '';
   const items = [], al = (S.hold || []).filter(h => h.alarm), b = budget();
   const p3on = !!p3Plan();
-  if (p4On()) { const c = S.d.c[S.d.c.length - 1], qa = S.q && S.q.ASST ? S.q.ASST.px : NaN, mm = p4MM(), h20 = p4H20();
-    if (p4Off()) items.push({ lv: 'alarm', t: '中期の判定が' + Math.round(mm) + 'まで下がりました（20未満）。2倍のままなら、今夜の通常取引で、MSTU→MSTR、CONL→COINに替える' });
-    else items.push({ lv: 'info', t: '' + (p4Add() ? '持っている株はそのまま。' : '今日は何もしなくていい日です。持っているものはそのまま。') + '逃げる合図：中期の判定が20未満（今 ' + (ok(mm) ? Math.round(mm) : '—') + '）', sub: ['先に知らせる線：20日の高値 ' + usd(h20) + ' を朝9時の終値で上抜け（今の終値 ' + usd(c) + '、あと ' + pc(h20 / c - 1) + '）', 'MSTUの買値（平均$' + P4.mstuCost.toFixed(2) + '）に戻る目安：' + (ok(p4BE()) ? 'BTC 約' + usd(Math.round(p4BE() / 500) * 500) + '（今から ' + pc(p4BE() / S.price - 1, 0) + '。時間がかかるほど目減りで上にずれる）' : '株価が取れないため計算できません'), 'ASST 22株（平均$' + P4.asst.c.toFixed(2) + (ok(qa) ? '、最新 $' + qa.toFixed(2) : '') + '）は売らない', '売るのは天井の時期（アプリが知らせる）'] });
+  { const dn = dataNote(); if (dn) items.push(dn); }
+  if (p4On()) { const c = S.d.c[S.d.c.length - 1], qa = S.q && S.q.ASST ? S.q.ASST.px : NaN, mm = p4MM(), r = Math.round(mm), h20 = p4H20(), L = p4Lots(), add = p4Add();
+    const acts = (S.hold || []).some(h => ['relev', 'switch', 'sell', 'trim'].includes(h.a)) || (add && add.k === 'buy') || swaps().length > 0;
+    swapItems().forEach(x => items.push(x));
+    if (ok(mm) && mm >= LEV_OFF) p4AddItems().forEach(x => items.push(x));
+    if (!ok(mm)) { /* dataNote が理由を出している */ }
+    else if (mm < LEV_OFF) items.push(L.two.length ? { lv: 'alarm', t: '中期の判定が' + r + 'まで下がりました（20未満）。' + nextRegTxt() + 'で、2倍の株を1倍に替える（' + L.s2.map(x => x + '→' + ETF[x].und).join('、') + '）' }
+      : { lv: 'info', t: '中期の判定は' + r + '（20未満）。' + (L.one.length ? '1倍で持っているので、そのまま。2倍に戻すのは、75以上になった朝' : '記録した株はありません') });
+    else { const be = p4BE(), mc = mstuCost(), sub = ['20日の高値 ' + usd(h20) + ' を朝9時の終値で上抜けるか（今の終値 ' + usd(c) + '、あと ' + pc(h20 / c - 1) + '）'];
+      if (ok(mc)) sub.push('MSTUの買値（平均$' + mc.toFixed(2) + '）に戻る目安：' + (ok(be) ? 'BTC 約' + usd(Math.round(be / 500) * 500) + '（今から ' + pc(be / S.price - 1, 0) + '。目減りがあるので、実際はもう少し上）' : '株価が取れないため計算できません'));
+      if (asstQ() > 0) sub.push('ASST ' + asstQ() + '株（平均$' + P4.asst.c.toFixed(2) + (ok(qa) ? '、' + (Date.now() - S.qAt < 3 * DAY ? '最新' : md(S.qAt) + 'の値') + ' $' + qa.toFixed(2) : '') + '）は替えない');
+      sub.push('売るのは天井の時期（アプリと通知が知らせる）');
+      items.push({ lv: 'info', t: (acts ? '' : L.all.length ? '今日は何もしなくていい日です。持っている株はそのまま。' : '記録した株はありません。') + (L.two.length ? '逃げる合図：中期の判定が20未満（今 ' + r + '）' : L.one.length ? '2倍に戻す合図：中期の判定が75以上（今 ' + r + '）' : '中期の判定は ' + r), sub }); }
   }
-  if (p4On() && !p4Off()) { const ai = p4AddItems(); if (ai.length) items.unshift(...ai); }
-  if (S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down') && (S.hold || []).some(h => h.a === 'sell' || h.a === 'trim')) items.push({ lv: 'warn', t: 'ASST ' + P4.asst.q + '株も、' + (S.below200 || S.cyc.phase === 'down' ? '売る' : '分けて売っていく') });
-  p3Items().forEach(x => items.push(x)); if (!p3on && !p4On() && LS.get('bet', null)) betItems().forEach(x => items.push(x));
+  if (S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down') && asstQ() > 0) items.push({ lv: 'warn', t: 'ASST ' + asstQ() + '株：' + (S.below200 || S.cyc.phase === 'down' ? '売る' : '分けて売っていく'), btn: 'asst-sold' });
+  p3Items().forEach(x => items.push(x)); if (!p3on && !p4On() && Date.now() < Date.parse('2026-12-11T00:00:00Z') && LS.get('bet', null)) betItems().forEach(x => items.push(x));
   (S.hold || []).filter(h => h.a === 'relev').forEach(h => items.push({ lv: 'buy', t: h.p.sym + (h.p.qty ? ' ' + h.p.qty.toLocaleString('en-US') + '株' : '') + ' → 売って ' + LEVOF[prefUnd(h.p.sym)] + ' に替える（上向きを確認したので2倍に戻す）' }));
   al.forEach(h => { const und = ETF[h.p.sym] ? prefUnd(ETF[h.p.sym].und) : '';
     if (p3on && h.a === 'switch') { items.push({ lv: 'info', t: h.p.sym + ' はそのまま持つと決めたなら、' + h.p.sym + 'のカードの「理解したうえで2倍のまま持つ」を押してください（押すまでこの表示が出ます）' }); return; } items.push({ lv: 'warn', t: h.p.sym + (h.p.qty ? ' ' + h.p.qty.toLocaleString('en-US') + '株' : '') + ' → ' + (h.a === 'switch' ? '売って ' + und + ' に替える（2倍をやめる）' : h.a === 'sell' ? '売る' : h.alarm) }); });
@@ -929,11 +982,11 @@ function todoCard() { // 画面を開いて最初に見る場所：今日やる�
     if (!items.some(x => x.lv === 'warn' && /指値|期限/.test(x.t))) items.push({ lv: 'info', t: '入れた指値はそのまま（' + po.t + ' ' + po.rows.map(r => usd2(r.px)).join('・') + '）。変える必要が出たら、ここと通知で知らせます' });
   }
   const lad = p.lad || [];
-  if (lad.length && lad.length < LAD_N && p.a !== 'ladder' && !po) { const base = lad[0].cost; items.push({ lv: 'info', t: '買い下がりの残りの指値（' + lad[0].sym + ' ' + [...Array(LAD_N - lad.length)].map((_, k) => usd2(base * (1 - LAD_STEP * (lad.length + k)))).join('・') + '）が入っているか確認する' }); }
+  if (!p4On() && lad.length && lad.length < LAD_N && p.a !== 'ladder' && !po) { const base = lad[0].cost; items.push({ lv: 'info', t: '買い下がりの残りの指値（' + lad[0].sym + ' ' + [...Array(LAD_N - lad.length)].map((_, k) => usd2(base * (1 - LAD_STEP * (lad.length + k)))).join('・') + '）が入っているか確認する' }); }
   const nothing = !items.length;
   if (nothing) items.push({ lv: 'info', t: '今日は売り買いなし。' + (b.cash > 0 ? '現金 ' + usd(b.cash) + ' はそのまま待機' : '次の合図を待つ') });
   const cn = (() => { try { const t = planTicker(p); return concernsFor(ETF[t] ? ETF[t].und : t).length; } catch (e) { return 0; } })();
-  return '<section class="todo' + (al.length ? ' has-al' : '') + '" ' + (al.length ? 'role="alert"' : '') + '><div class="row"><h2>今日やること</h2><span class="sub" style="margin:0">' + (S.at ? hm(S.at) + ' 時点' : '') + '</span></div><p class="todo-meta">現金 <b class="num">' + usd(b.cash) + '</b>' + (cn ? '　<span class="cn">懸念 ' + cn + '件</span>' : '') + '</p><ol>' + items.map((x, k) => '<li class="t-' + x.lv + (doneSet().has(k) ? ' done' : '') + '" data-done="' + k + '">' + esc(x.t) + (x.sub ? '<ul class="ord">' + x.sub.map(y => '<li class="num">' + esc(y) + '</li>').join('') + '</ul>' : '') + (x.btn === 'ord-set' ? '<button class="btn small" data-ord="set">4本入れた</button>' : x.btn === 'ord-fix' ? '<button class="btn small" data-ord="fix">変えた</button>' : x.btn === 'ord-cancel' ? '<button class="btn small" data-ord="cancel">取り消した</button>' : x.btn === 'p3-on' ? '<button class="btn small" data-p3="on">この使い方にする</button>' : x.btn === 'p3-b1' ? '<button class="btn small" data-p3="b1">買った</button>' : x.btn === 'p3-b2' ? '<button class="btn small" data-p3="b2">入れた・買った</button>' : x.btn === 'p3-b3' ? '<button class="btn small" data-p3="b3">買った</button>' : x.btn === 'p3-stopped' ? '<button class="btn small" data-p3="stopped">MSTRに替えた</button>' : x.btn === 'bet-on' ? '<button class="btn small" data-bet="on">この作戦を使う</button>' : x.btn === 'bet-placed' ? '<button class="btn small" data-bet="placed">2本入れた</button>' : x.btn === 'bet-added' ? '<button class="btn small" data-bet="added">追加した</button>' : x.btn === 'bet-stop' ? '<button class="btn small" data-bet="stopped">MSTRに替えた</button>' : '') + '</li>').join('') + '</ol>' + howMoomoo(items, p) + '<p class="todo-hint">終わった項目はタップすると✓が付きます（その日だけ）</p></section>';
+  return '<section class="todo' + (al.length ? ' has-al' : '') + '" ' + (al.length ? 'role="alert"' : '') + '><div class="row"><h2>今日やること</h2><span class="sub" style="margin:0">' + (S.at ? hm(S.at) + ' 時点' : '') + '</span></div><p class="todo-meta">現金 <b class="num">' + usd(b.cash) + '</b>' + (cn ? '　<span class="cn">懸念 ' + cn + '件</span>' : '') + '</p><ol>' + items.map((x, k) => '<li class="t-' + x.lv + (doneSet().has(hk(x.t)) ? ' done' : '') + '" data-done="' + hk(x.t) + '">' + esc(x.t) + (x.sub ? '<ul class="ord">' + x.sub.map(y => '<li class="num">' + esc(y) + '</li>').join('') + '</ul>' : '') + (x.btn === 'ord-set' ? '<button class="btn small" data-ord="set">4本入れた</button>' : x.btn === 'ord-fix' ? '<button class="btn small" data-ord="fix">変えた</button>' : x.btn === 'ord-cancel' ? '<button class="btn small" data-ord="cancel">取り消した</button>' : x.btn === 'p3-on' ? '<button class="btn small" data-p3="on">この使い方にする</button>' : x.btn === 'p3-b1' ? '<button class="btn small" data-p3="b1">買った</button>' : x.btn === 'p3-b2' ? '<button class="btn small" data-p3="b2">入れた・買った</button>' : x.btn === 'p3-b3' ? '<button class="btn small" data-p3="b3">買った</button>' : x.btn === 'asst-sold' ? '<button class="btn small" data-asst="0">ASSTは売った</button>' : x.btn === 'p3-stopped' ? '<button class="btn small" data-p3="stopped">MSTRに替えた</button>' : x.btn === 'bet-on' ? '<button class="btn small" data-bet="on">この作戦を使う</button>' : x.btn === 'bet-placed' ? '<button class="btn small" data-bet="placed">2本入れた</button>' : x.btn === 'bet-added' ? '<button class="btn small" data-bet="added">追加した</button>' : x.btn === 'bet-stop' ? '<button class="btn small" data-bet="stopped">MSTRに替えた</button>' : '') + '</li>').join('') + '</ol>' + howMoomoo(items, p) + '<p class="todo-hint">終わった項目はタップすると✓が付きます（その日だけ）</p></section>';
 }
 function glossary() {
   const G = [['買い下がり', '底値圏で、下がるたびに分けて買う買い方。予定額の半分を4本の指値（-10%ごと）で'], ['確認買い', '上向きを確かめてから買う買い方。残り半分を2回。中期の判定が75以上で出る'],
@@ -1086,8 +1139,8 @@ function bentoBanner() { // タイル型のまとめ（2026-11-29）：今の状
   if (!tile3) { const gp = Math.round(t.g); tile3 = '<div class="tile"><span class="tag tg3">03</span><span class="tl">底らしさ</span><b class="tv num">' + gp + '%</b><div class="gbar"><i style="width:' + gp + '%"></i></div><small class="ts">70%以上で底の水準</small></div>'; }
   // 4. 持ち物とBTC 30日
   // 4. 持ち物：合計・損益・今日の増減・中身の割合（線ではなく、数字と割合の帯で）
-  const items = []; (LS.get('pos', []) || []).forEach(p => { const px = priceNow(p.sym), q = S.q && S.q[p.sym]; if (ok(px)) items.push({ sym: p.sym, px, qty: p.qty, live: !!tdLiveOf(p.sym), v: px * p.qty, cost: p.cost * p.qty, d: q && ok(q.reg) && q.reg > 0 ? (px - q.reg) * p.qty : NaN }); });
-  if (p4On() && S.q && S.q.ASST && ok(S.q.ASST.px)) { const q0 = S.q.ASST, tl = tdLiveOf('ASST'), q = tl ? Object.assign({}, q0, { px: tl.px }) : q0; items.push({ sym: 'ASST', px: q.px, qty: P4.asst.q, live: !!tl, v: q.px * P4.asst.q, cost: P4.asst.c * P4.asst.q, d: ok(q.reg) ? (q.px - q.reg) * P4.asst.q : NaN }); }
+  const items = []; (LS.get('pos', []) || []).forEach(p => { const px = priceNow(p.sym), q = S.q && S.q[p.sym]; if (ok(px) && p.qty > 0) items.push({ sym: p.sym, px, qty: p.qty, live: !!tdLiveOf(p.sym), v: px * p.qty, cost: p.cost * p.qty, d: q && ok(q.reg) && q.reg > 0 ? (px - q.reg) * p.qty : NaN }); });
+  if (asstQ() > 0 && S.q && S.q.ASST && ok(S.q.ASST.px)) { const q0 = S.q.ASST, tl = tdLiveOf('ASST'), q = tl ? Object.assign({}, q0, { px: tl.px }) : q0; items.push({ sym: 'ASST', px: q.px, qty: asstQ(), live: !!tl, v: q.px * asstQ(), cost: P4.asst.c * asstQ(), d: ok(q.reg) ? (q.px - q.reg) * asstQ() : NaN }); }
   const cashV = budget().cash || 0, V = items.reduce((a, x) => a + x.v, 0) + cashV, Cst = items.reduce((a, x) => a + x.cost, 0), pl = V - cashV - Cst, dd = items.every(x => ok(x.d)) ? items.reduce((a, x) => a + x.d, 0) : NaN;
   const COL = { MSTU: '#0f766e', CONL: '#b45309', ASST: '#6d28d9', MSTR: '#14b8a6', COIN: '#f59e0b', MSTZ: '#64748b' };
   const seg = items.sort((a, b) => b.v - a.v).map(x => '<i style="width:' + (x.v / V * 100).toFixed(1) + '%;background:' + (COL[x.sym] || '#64748b') + '"></i>').join('');
@@ -1371,29 +1424,29 @@ function holdCards() {
   const hs = S.hold || []; if (!hs.length) return '';
   return '<h2 class="sec">買った玉</h2>' + hs.map(h => {
     if (h.p.kind === 'cash') { const [lb, cl] = HOLD[h.a]; return '<div class="plan-stock"><div class="row"><b class="sym">' + usd(h.cash) + '<small>' + esc(h.p.sym) + 'を売ったお金' + (h.p.date ? '・' + esc(h.p.date.slice(5).replace('-', '/')) : '') + '</small></b><b class="' + cl + ' plan-v">' + lb + '</b></div><p class="sub" style="margin-top:4px">' + esc(h.why.join('。')) + '</p>' + (h.a === 'reinvest' && ok(h.undNow) ? '<dl class="kv"><dt>' + h.und + ' の今の目安</dt><dd class="num">' + usd2(h.undNow) + '（約' + Math.floor(h.cash / h.undNow) + '株）</dd></dl>' : '') + '<p class="sub">買ったら、この記録を削除して、買った株を記録してください。</p></div>'; }
-    const [lab, cls] = h.a === 'switch' && h.p.keep2x ? ['2倍のまま（あなたの判断）', 'v-wait'] : HOLD[h.a], e = ETF[h.p.sym], kv = [], kn = h.p.kind === 'ladder' ? '買い下がり' : h.p.kind === 'trial' ? '試し' : h.p.kind === 'buy' ? '確認買い' : '以前からの保有';
+    const [lab, cls] = h.a === 'switch' && h.p.keep2x && !p4On() ? ['2倍のまま（あなたの判断）', 'v-wait'] : HOLD[h.a], e = ETF[h.p.sym], kv = [], kn = h.p.kind === 'ladder' ? '買い下がり' : h.p.kind === 'trial' ? '試し' : h.p.kind === 'buy' ? '確認買い' : '以前からの保有';
     if (h.line && ok(h.line.px)) kv.push([h.line.label, usd2(h.line.px) + (ok(h.line.btc) ? '（BTC ' + usd(h.line.btc) + '）' : '')]);
     if (ok(h.now)) { kv.push(['いまの目安 / 買値', usd2(h.now) + ' / ' + usd2(h.p.cost)]); kv.push(['損益', pc(h.pl) + (h.plUsd != null ? '（' + (h.plUsd < 0 ? '-' : '+') + '$' + Math.abs(Math.round(h.plUsd)).toLocaleString('en-US') + '）' : '')]); }
     if (ok(h.lim)) kv.push(['買い足しの指値', usd2(h.lim)]);
     if (h.days != null) kv.push(['持っている日数', h.days + '日']);
     if (h.decay != null) kv.push(['2倍の計算との差', pc(h.decay) + (h.decay < 0 ? '（目減り）' : '')]);
     if (h.need != null) kv.push(['買値に戻るには', e.und + 'が ' + pc(h.need) + (h.undNeed ? '（' + usd2(h.undNeed) + '）' : '') + ' 以上']);
-    return '<div class="plan-stock' + (h.alarm ? ' alarm' : '') + '"><div class="row"><b class="sym">' + h.p.sym + '<small>' + kn + (h.p.date ? '・' + esc(h.p.date.slice(5).replace('-', '/')) : '') + '</small></b><b class="' + cls + ' plan-v">' + lab + '</b></div>' + (h.alarm ? '<p class="alarm-t">アラーム：' + esc(h.alarm) + '</p>' : '') + '<dl class="kv">' + kv.slice(0, 3).map(l => '<dt>' + l[0] + '</dt><dd class="num">' + l[1] + '</dd>').join('') + '</dl><details class="more-in"><summary>理由と詳しい数字</summary><p class="sub" style="margin-top:4px">' + esc(h.why.join('。')) + '</p><dl class="kv">' + kv.slice(3).map(l => '<dt>' + l[0] + '</dt><dd class="num">' + l[1] + '</dd>').join('') + '</dl>' + (h.need != null && e.L > 1 ? '<p class="sub">「買値に戻るには」は目減りを無視した最低ラインです。時間がかかるほど、必要な上昇は大きくなります。</p>' : '') + '</details>' + (h.a === 'switch' ? (h.p.keep2x ? '<button class="link" data-keep="' + h.i + '">2倍のまま持つのをやめる（合図を出し直す）</button>' : '<button class="link" data-keep="' + h.i + '">理解したうえで2倍のまま持つ（毎日の合図を止める）</button>') : '') + '</div>';
+    return '<div class="plan-stock' + (h.alarm ? ' alarm' : '') + '"><div class="row"><b class="sym">' + h.p.sym + '<small>' + kn + (h.p.date ? '・' + esc(h.p.date.slice(5).replace('-', '/')) : '') + '</small></b><b class="' + cls + ' plan-v">' + lab + '</b></div>' + (h.alarm ? '<p class="alarm-t">アラーム：' + esc(h.alarm) + '</p>' : '') + '<dl class="kv">' + kv.slice(0, 3).map(l => '<dt>' + l[0] + '</dt><dd class="num">' + l[1] + '</dd>').join('') + '</dl><details class="more-in"><summary>理由と詳しい数字</summary><p class="sub" style="margin-top:4px">' + esc(h.why.join('。')) + '</p><dl class="kv">' + kv.slice(3).map(l => '<dt>' + l[0] + '</dt><dd class="num">' + l[1] + '</dd>').join('') + '</dl>' + (h.need != null && e.L > 1 ? '<p class="sub">「買値に戻るには」は目減りを無視した最低ラインです。時間がかかるほど、必要な上昇は大きくなります。</p>' : '') + '</details>' + (h.a === 'switch' && !p4On() ? (h.p.keep2x ? '<button class="link" data-keep="' + h.i + '">2倍のまま持つのをやめる（合図を出し直す）</button>' : '<button class="link" data-keep="' + h.i + '">理解したうえで2倍のまま持つ（毎日の合図を止める）</button>') : '') + '</div>';
   }).join('');
 }
 function cycleStrip() {
   const c = S.cyc; if (!c) return '';
   const act = { up: '持つ時期', top: '売っていく時期', down: '買わない時期', bottom: '仕込む時期', recover: '持つ時期' }[c.phase];
-  return '<p class="cyc"><b>サイクル：' + c.name + '（' + act + '）</b><span class="num">' + c.day + '日目・底値圏の条件 ' + c.score + '/3</span></p>';
+  return '<p class="cyc"><b>サイクル：' + c.name + '（' + act + '）</b><span class="num">' + c.day + '日目' + (c.phase === 'bottom' || c.phase === 'down' ? '・底値圏の条件 ' + c.score + '/3' : '') + '</span></p>';
 }
 function cycleCard() {
   const c = S.cyc; if (!c) return '';
   const rows = c.cyc.map(x => '<tr><th>' + new Date(x.h).getUTCFullYear() + '年</th><td class="num">' + x.peakDay + '</td><td class="num">' + x.lowDay + (x.done ? '' : '※') + '</td><td class="num">' + pc(x.dd, 0) + '</td></tr>').join('');
-  const nh = c.nextHalving, f = t => { const d = new Date(t); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月'; };
+  const nh = exitBase(c), f = t => { const d = new Date(t); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月'; };
   return '<section class="card"><div class="row"><h2>ビットコインのサイクル</h2><b class="' + ({ bottom: 'v-buy', recover: 'v-buy', up: 'v-buy', top: 'v-wait', down: 'v-avoid' }[c.phase]) + '">' + c.name + '</b></div>' +
-    '<h3>底値圏に入る条件（' + c.checks.filter(x => x.ok).length + '/' + c.checks.length + '）</h3><ul class="why2">' + c.checks.map(x => '<li class="' + (x.ok ? 'up' : 'dn') + ' chk">' + esc(x.text) + '</li>').join('') + '</ul><p class="sub">「底値圏に入ったか」の条件です。底を付けたかどうかは、判定タブの「今どこ？」で、もっと厳しい物差しで見ています。</p>' +
+    '<h3>' + (c.phase === 'up' || c.phase === 'top' ? '天井圏の条件' : '底値圏に入る条件') + '（' + c.checks.filter(x => x.ok).length + '/' + c.checks.length + '）</h3><ul class="why2">' + c.checks.map(x => '<li class="' + (x.ok ? 'up' : 'dn') + ' chk">' + esc(x.text) + '</li>').join('') + '</ul><p class="sub">「底値圏に入ったか」の条件です。底を付けたかどうかは、判定タブの「今どこ？」で、もっと厳しい物差しで見ています。</p>' +
     '<table class="tbl"><thead><tr><th>半減期</th><th>天井（日目）</th><th>底（日目）</th><th>下落率</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-    '<p class="sub">日数は半減期から数えた日数。※は今のサイクルのここまでの安値で、まだ確定していません。</p><h3>出口の目安</h3><ul class="exit"><li>次の半減期（' + f(nh) + 'ごろの見込み）から400〜550日目、' + f(nh + 400 * DAY) + '〜' + f(nh + 550 * DAY) + 'ごろに分けて売る</li><li>その時期に入ってからBTCが200日線を2週間下回ったら、残りも売る</li><li>レバレッジETFは天井を過ぎて持たない。過去の検証では、売らなかった場合に利益の大半が消えました</li></ul>' +
+    '<p class="sub">日数は半減期から数えた日数。※は今のサイクルのここまでの安値で、まだ確定していません。</p><h3>出口の目安</h3><ul class="exit"><li>' + (c.day < 600 ? '今のサイクルの半減期（' + f(nh) + '）' : '次の半減期（' + f(nh) + 'ごろの見込み）') + 'から400〜550日目、' + f(nh + 400 * DAY) + '〜' + f(nh + 550 * DAY) + 'ごろに分けて売る</li><li>その時期に入ってからBTCが200日線を2週間下回ったら、残りも売る</li><li>レバレッジETFは天井を過ぎて持たない。過去の検証では、売らなかった場合に利益の大半が消えました</li></ul>' +
     '<p class="sub">時期の区切りは、半減期から400日目まで上昇期、600日目まで天井圏、750日目まで下落期、1000日目まで底値圏、その後が回復期です。過去3回のサイクルだけが根拠で、上昇幅は回を追うごとに小さくなっています。次も同じになる保証はありません。</p></section>';
 }
 // 指数からの除外：発表から実施日の翌営業日までは、その銘柄を新しく買わない（研究では、除外の売り圧力は一時的で、実施後に一部戻る。research/events.py）
@@ -1556,8 +1609,8 @@ async function refreshAll() {
   const mark = (k, name, p, okNote, ngNote) => p.then(v => { S.status[k] = { ok: true, name, note: typeof okNote === 'function' ? okNote(v) : okNote }; return v; }, () => { S.status[k] = { ok: false, name, note: ngNote }; return null; });
   const tasks = [
     mark('opt', 'オプション', loadOptions(), v => 'Deribit、' + v.list.length + '銘柄', 'Deribit から取得できません。オプション関連は非表示です').then(v => { S.optRaw = v || null; }),
-    mark('dvol', 'インプライドボラ履歴', loadDvol(), v => 'Deribit DVOL、' + Object.keys(v).length + '日分', '取得できません。オプション要因はスコアから外れます').then(v => { if (v) S.dvol = v; else S.dvol = Object.keys(LS.get('dvol', {})).length ? LS.get('dvol', {}) : null; }),
-    mark('fund', '資金調達率の履歴', loadFunding(), v => 'Binance先物、' + Object.keys(v.days).length + '日分', '取得できません。建玉要因はスコアから外れます').then(v => { if (v) S.fund = v; else { const c = LS.get('fund', null); S.fund = c && c.last ? c : null; } }),
+    mark('dvol', 'インプライドボラ履歴', loadDvol(), v => 'Deribit DVOL、' + Object.keys(v).length + '日分', '取得できません（スコアには使っていません）').then(v => { if (v) S.dvol = v; else S.dvol = Object.keys(LS.get('dvol', {})).length ? LS.get('dvol', {}) : null; }),
+    mark('fund', '資金調達率の履歴', loadFunding(), v => 'Binance先物、' + Object.keys(v.days).length + '日分', '取得できません（スコアには使っていません。清算の予兆だけに使います）').then(v => { if (v) S.fund = v; else { const c = LS.get('fund', null); S.fund = c && c.last ? c : null; } }),
     mark('fut', '建玉・ロングショート比', loadFutures(), v => 'Binance先物' + (v.oi ? '、直近30日' : '（建玉履歴なし）'), '').then(async v => {
       if (v) { S.fut = v; return; }
       try { S.fut = await loadDeribitPerp(); S.status.fut = { ok: false, name: '建玉・ロングショート比', note: 'Binance先物に接続できません。Deribitの資金調達率のみ表示（清算の集中帯は推定不可）' }; }
@@ -1593,7 +1646,7 @@ async function refreshAll() {
       else S.stocks[sym] = { err: '株価データがまだ用意されていません（毎日の自動取得を待っています）' };
     }
   })());
-  tasks.push(loadRepoJson('quotes.json').then(v => { S.q = v && v.q ? v.q : null; }, () => { S.q = null; }));
+  tasks.push(loadRepoJson('quotes.json').then(v => { S.q = v && v.q ? v.q : null; S.qAt = v && v.at ? Date.parse(v.at) : NaN; S.status.quotes = S.q && Date.now() - S.qAt < 3 * DAY ? { ok: true, name: '株価の控え（時間外も含む）', note: md(S.qAt) + ' ' + hm(S.qAt) + ' の値' } : { ok: false, name: '株価の控え（時間外も含む）', note: S.q ? md(S.qAt) + ' で止まっています。ASSTの値段と「前の引けから」は古い値です' : '取得できません' }; }, () => { S.q = null; S.status.quotes = { ok: false, name: '株価の控え（時間外も含む）', note: '取得できません' }; }));
   tasks.push(jget('research/live.json?t=' + Math.floor(Date.now() / 6e5), 15000).then(v => { S.btcH = v && v.h1 ? v.h1 : null; }, () => { S.btcH = null; }));
   await Promise.allSettled(tasks);
   { const er = ['MSTR', 'COIN'].filter(s => S.stocks[s] && S.stocks[s].err), old = S.stkLast ? (Date.now() - Date.parse(S.stkLast)) / DAY : 0;
@@ -1780,7 +1833,11 @@ function bottomGauge() {
   return ws ? { g: tot / ws, parts, extra, hist } : null;
 }
 function stageOf() { // まだ／準備／買い の3段階
-  if (p4On()) { const mm = p4MM(); return mm >= LEV_ON ? { k: 'up', name: '上向き確認', cls: 'v-buy', text: '中期の判定が' + Math.round(mm) + 'で、上向きを確認しています。2倍のまま持ちます。' + (p4Add() ? p4Add().k === 'buy' ? '買い増しの合図も出ています。' : p4Add().t + '。' : '現金は使い切っているので、新しく買うものはありません。') } : mm < LEV_OFF ? { k: 'off', name: '1倍で守る', cls: 'v-avoid', text: '中期の判定が' + Math.round(mm) + '（20未満）です。2倍は1倍に替えて持つ時期です。' } : { k: 'mid', name: '持ち続ける', cls: 'v-wait', text: '中期の判定は' + (ok(mm) ? Math.round(mm) : '—') + 'です。75以上で上向きの確認、20未満で2倍を1倍に替えます。' }; }
+  if (S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down')) return S.cyc.phase === 'top' ? { k: 'top', name: '売る時期', cls: 'v-avoid', text: 'サイクルは天井圏です。分けて売っていく時期で、新しく買いません。' } : { k: 'down', name: '買わない時期', cls: 'v-avoid', text: 'サイクルは下落期です。2倍の株は持ち越さず、新しく買いません。' };
+  if (p4On()) { const mm = p4MM(), r = Math.round(mm), L = p4Lots(), add = p4Add(), tail = add ? (add.k === 'buy' ? '買い増しの合図も出ています。' : add.t + '。') : '';
+    if (!ok(mm)) return { k: 'na', name: '判定できません', cls: 'v-na', text: '判定の土台の日足が取れていません。朝の通知に従ってください。' };
+    const keep = L.two.length ? '2倍のまま持ちます。' : L.one.length ? '1倍の分は、2倍に戻します。' : '';
+    return mm >= LEV_ON ? { k: 'up', name: '上向き確認', cls: 'v-buy', text: '中期の判定が' + r + 'で、上向きを確認しています。' + keep + tail } : mm < LEV_OFF ? { k: 'off', name: '1倍で守る', cls: 'v-avoid', text: '中期の判定が' + r + '（20未満）です。' + (L.two.length ? '2倍は1倍に替えて持つ時期です。' : L.one.length ? '1倍のまま持ちます。' : '') } : { k: 'mid', name: L.all.length ? '持ち続ける' : '待つ', cls: 'v-wait', text: '中期の判定は' + r + 'です。75以上で上向きの確認、20未満で2倍を1倍に替えます。' + tail }; }
   const p = S.plan, m = S.R.hz.m.pct, ph = S.cyc ? S.cyc.phase : null, inPhase = ph === 'bottom' || ph === 'recover';
   if (p && p.a === 'buy') return { k: 'buy', name: '買い', cls: 'v-buy', text: '買い判定が出ています。上の「今日どうするか」のとおりに買ってください。' };
   if (p && p.a === 'ladder') return { k: 'ladder', name: '買い下がり', cls: 'v-buy', text: '買い下がりを始める合図が出ています。' };
@@ -1847,11 +1904,11 @@ function intradayChart() {
   const R0 = [...buckets.values()].sort((a, b) => a[0] - b[0]).slice(-42), N = R0.length, price = S.price, r = S.rt, need = crossNeed();
   if (N) { const last = R0[N - 1]; last[4] = price; last[2] = Math.max(last[2], price); last[3] = Math.min(last[3], price); }
   const lines = [];
-  if (r && (r.retest || r.broke)) { lines.push({ p: r.level, lab: '分かれ目 ' + kfmt(r.level), cls: 'ln-warn' }); lines.push({ p: r.lo, lab: '6月の安値 ' + kfmt(r.lo), cls: 'ln-mute' }); }
+  if (r && (r.retest || r.broke)) { lines.push({ p: r.level, lab: '分かれ目 ' + kfmt(r.level), cls: 'ln-warn' }); lines.push({ p: r.lo, lab: (r.moved ? '今回の底（終値） ' : '前の安値 ') + kfmt(r.lo), cls: 'ln-mute' }); }
   const tp = trialPos(); if (tp) lines.push({ p: tp.stop, lab: '撤退 ' + kfmt(tp.stop), cls: 'ln-warn' });
   // 買い下がりの目安：始める前は「90日ぶりの安値」（終値でここ以下なら1回目）。始めた後は、残りの指値をBTCの値段に直した目安
   const lad = ladderLots();
-  if (!lad.length) { const cc = S.d.c, nn = cc.length; let m90 = Infinity; for (let j = nn - 90; j < nn; j++) m90 = Math.min(m90, cc[j]); lines.push({ p: m90, lab: '買い下がりの目安 ' + kfmt(m90) + ' 以下', cls: 'ln-buy' }); }
+  if (!lad.length && !p4Era()) { const cc = S.d.c, nn = cc.length; let m90 = Infinity; for (let j = nn - 90; j < nn; j++) m90 = Math.min(m90, cc[j]); lines.push({ p: m90, lab: '買い下がりの目安 ' + kfmt(m90) + ' 以下', cls: 'ln-buy' }); }
   else { const l0 = lad[0], e = ETF[l0.sym], an = S.stocks[e.und] && S.stocks[e.und].an;
     if (an) for (let k = lad.length; k < LAD_N; k++) { const tgt = l0.cost * (1 - LAD_STEP * k), undMove = (tgt / etfAt(l0.sym, S.price) - 1) / e.L, undPx = stockAt(an, S.price) * (1 + undMove), btc = an.btcAt * (1 + (undPx / an.px - 1) / an.beta); if (ok(btc) && btc > 0) lines.push({ p: btc, lab: '買い下がり' + (k + 1) + '回目 ≈' + kfmt(btc), cls: 'ln-buy' }); } }
   let lo = Infinity, hi = -Infinity; R0.forEach(x => { lo = Math.min(lo, x[3]); hi = Math.max(hi, x[2]); });
@@ -1866,7 +1923,7 @@ function intradayChart() {
   g += candles(R0, sx, sy, Math.max(2, step * 0.62)) + wickNote(R0, sx, sy, 0.012);
   return '<section class="card"><div class="row"><h2>直近7日の動き</h2><span class="sub" style="margin:0">4時間足</span></div><svg viewBox="0 0 ' + Wd + ' ' + Hh + '" class="chart" role="img" aria-label="BTCの4時間足のローソク足、直近7日。分かれ目などの水準の線つき">' + g + '</svg>' +
     '<p class="keys"><span><i class="k-cu"></i>上げ</span><span><i class="k-cd"></i>下げ</span><span>細い線が上ヒゲ・下ヒゲ</span><span>下の薄い棒は出来高</span></p>' +
-    '<p class="sub">緑の点線は買い下がりの目安です（指値は株価で決まるので、BTCの値段は連動の強さから換算した目安）。日付の縦線は朝9時（日足の区切り）。下ヒゲは、いったん売られた後に買い戻された跡です。判定は朝9時の終値で決めるので、ヒゲで線を割っても、それだけでは判定は変わりません。</p></section>';
+    '<p class="sub">日付の縦線は朝9時（日足の区切り）。下ヒゲは、いったん売られた後に買い戻された跡です。判定は朝9時の終値で決めるので、ヒゲで線を割っても、それだけでは判定は変わりません。</p></section>';
 }
 // 次の天井の見込み（research/top.py）：3つの見方の幅。株は前回サイクルのBTCに対する伸び方（対数の比）で換算
 const TOPS = [{ k: '控えめ', p: 125000, why: '前回の天井と同じ。天井どうしの倍率は17倍→3.5倍→1.85倍と縮んでいる' }, { k: '中くらい', p: 175000, why: '底から次の天井までの倍率（112倍→21倍→7.9倍）がさらに半分ほどに縮む場合' }, { k: '強め', p: 230000, why: '長期成長線に対する天井の上振れ（10.6倍→6.4倍→3.0倍→1.3倍）の縮み方が続く場合' }];
@@ -1887,7 +1944,7 @@ function longChart() {
   // 半減期
   E.HALVINGS.concat([c.nextHalving]).forEach((h, k, a) => { const X = sx(h).toFixed(1); g += '<line x1="' + X + '" x2="' + X + '" y1="' + pt + '" y2="' + (Hh - pb) + '" class="ln-half"/><text x="' + (+X + 2) + '" y="' + (Hh - pb - 3) + '" class="ax">' + (k === a.length - 1 ? '半減期?' : '半減期') + '</text>'; });
   // 次の天井の時期と見込み
-  const w0 = c.nextHalving + 520 * DAY, w1 = c.nextHalving + 560 * DAY;
+  const w0 = exitBase(c) + 520 * DAY, w1 = exitBase(c) + 560 * DAY;
   g += '<rect x="' + sx(w0).toFixed(1) + '" y="' + pt + '" width="' + Math.max(3, sx(w1) - sx(w0)).toFixed(1) + '" height="' + (Hh - pt - pb) + '" class="zone"/>';
   { const y0 = sy(TOPS[2].p), y1 = sy(TOPS[0].p), x0 = sx(Date.now()); g += '<rect x="' + x0.toFixed(1) + '" y="' + y0.toFixed(1) + '" width="' + (sx(w1) - x0).toFixed(1) + '" height="' + (y1 - y0).toFixed(1) + '" class="topband"/>'; }
   TOPS.forEach(T => { const y = sy(T.p).toFixed(1); g += '<line x1="' + (sx(w0) - 6).toFixed(1) + '" x2="' + (sx(w1) + 6).toFixed(1) + '" y1="' + y + '" y2="' + y + '" class="ln-buy"/>'; });
@@ -1913,12 +1970,12 @@ function longChart() {
 }
 function topCard() {
   const c = S.cyc; if (!c || !ok(S.price)) return '';
-  const nh = c.nextHalving, f = t => { const d = new Date(t); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月'; };
-  const b0 = S.price, cash = cashBal(), hs = (S.hold || []).filter(h => h.p.kind !== 'cash' && ok(h.now) && h.p.qty > 0);
+  const nh = exitBase(c), f = t => { const d = new Date(t); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月'; };
+  const b0 = S.price, cash = cashBal(), hs = (S.hold || []).filter(h => h.p.kind !== 'cash' && ok(h.now) && h.p.qty > 0 && ETF[h.p.sym] && ETF[h.p.sym].L > 0);
   const val = hs.reduce((s, h) => s + h.now * h.p.qty, 0), tot = val + cash, pu = pickUnd();
   const proj = T => { const m = T.p / b0; let v = cash * Math.pow(m, ELAS[pu] || 1.3); hs.forEach(h => { const u = ETF[h.p.sym].und; v += h.now * h.p.qty * Math.pow(m, ELAS[u] || 1.3); }); return v; };
   const rows = TOPS.map(T => '<tr><th>' + T.k + '</th><td class="num">' + usd(T.p) + '</td><td class="num">' + (T.p / b0).toFixed(1) + '倍</td>' + (tot > 0 ? '<td class="num">' + usd(proj(T)) + '</td>' : '') + '</tr>').join('');
-  return '<section class="card"><h2>次の天井の見込み</h2><p>時期は' + f(nh + 520 * DAY) + '〜' + f(nh + 560 * DAY) + 'ごろ（過去の天井は半減期から525〜548日目）。値段は3つの見方で幅を出しています。</p>' +
+  return '<section class="card"><h2>次の天井の見込み</h2><p>時期は' + f(nh + 520 * DAY) + '〜' + f(nh + 560 * DAY) + 'ごろ（過去の天井は半減期から' + c.past.map(x => x.peakDay).filter(ok).join('・') + '日目）。値段は3つの見方で幅を出しています。</p>' +
     '<table class="tbl sm"><thead><tr><th></th><th>BTCの天井</th><th>今から</th>' + (tot > 0 ? '<th>あなたの資産</th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table>' +
     '<details class="more-in"><summary>見込みの根拠と計算の前提</summary><ul class="why3">' + TOPS.map(T => '<li class="pn"><b>' + T.k + '</b> ' + esc(T.why) + '</li>').join('') + '</ul>' +
     (tot > 0 ? '<p class="sub">あなたの資産は、今の評価額 ' + usd(val) + '＋現金 ' + usd(cash) + '＝' + usd(tot) + ' から計算。株は前回のサイクルでのBTCに対する伸び方（MSTRはBTCの1.5乗、COINは1.1乗）で換算し、現金は今の値段で ' + pu + ' に入れた場合です。2倍の玉も、守りのルールで1倍と2倍を行き来する前提で1倍として計算しています。' + (p4On() ? 'ASST（22株）は、伸び方の実績が短いので入れていません。' : '') + '</p>' : '') +
@@ -1985,19 +2042,19 @@ function bottomCard() {
   ];
   const near = b.near.slice(0, 4).map(x => '<li><b class="num">' + usd(x.p) + '</b><span class="num dist">' + pc(x.p / S.price - 1) + '</span><span>' + esc(x.why) + '</span></li>').join('');
   const sg = stageOf(), gg = S.bg;
-  const gauge = gg ? '<h3>底らしさ <span class="num">' + Math.round(gg.g * 100) + '%</span></h3><p class="sub" style="margin-top:0">天井の日を0%、今回の底の目安を100%として、今どこまで来たか（5つの指標の加重平均）。回を追って底が浅くなっている指標は、その傾向を延ばした値を目安にしています。</p><ul class="gauge">' + gg.parts.map(x => '<li><span>' + esc(x.nm) + '</span><span class="gbar"><b style="width:' + Math.round(x.p * 100) + '%"></b></span><span class="num">' + Math.round(x.p * 100) + '%</span><span class="sub2">今 ' + x.now + '／過去の底 ' + x.bots + '／今回の目安 ' + x.tgt + (x.trend ? '（浅くなる傾向を延ばした値）' : '') + '</span></li>').join('') + '</ul><details class="more-in"><summary>底らしさの説明</summary>' + gg.extra.map(x => '<p class="sub">' + esc(x) + '</p>').join('') + '<p class="sub">過去の検証では、この数字が高まるのは底の数か月前からで、「あと何日」を当てる力はありません。底値圏にいることの確認に使い、買う日は判定で決めます。</p></details>' : '';
+  const gauge = gg ? '<h3>底らしさ <span class="num">' + Math.round(gg.g * 100) + '%</span></h3><p class="sub" style="margin-top:0">天井の日を0%、今回の底の目安を100%として、今どこまで来たか（' + gg.parts.length + 'つの指標の加重平均' + (gg.parts.length < 5 ? '。本来は5つですが、マイナー収入はデータの更新が止まっているため外れています' : '') + '）。回を追って底が浅くなっている指標は、その傾向を延ばした値を目安にしています。</p><ul class="gauge">' + gg.parts.map(x => '<li><span>' + esc(x.nm) + '</span><span class="gbar"><b style="width:' + Math.round(x.p * 100) + '%"></b></span><span class="num">' + Math.round(x.p * 100) + '%</span><span class="sub2">今 ' + x.now + '／過去の底 ' + x.bots + '／今回の目安 ' + x.tgt + (x.trend ? '（浅くなる傾向を延ばした値）' : '') + '</span></li>').join('') + '</ul><details class="more-in"><summary>底らしさの説明</summary>' + gg.extra.map(x => '<p class="sub">' + esc(x) + '</p>').join('') + '<p class="sub">過去の検証では、この数字が高まるのは底の数か月前からで、「あと何日」を当てる力はありません。底値圏にいることの確認に使い、買う日は判定で決めます。</p></details>' : '';
   const P0 = S.plan || {}, c0 = S.cyc, ladn = (P0.lad || []).length, nb0 = P0.n || 0, f2 = t => { const d = new Date(t); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月'; };
   const tmap = c0 ? '<h3>時間軸ごとの今</h3><table class="tbl sm tmap"><tbody>' +
     '<tr><th>今日〜数日</th><td>' + (S.rt && S.rt.broke ? '前の安値を割った' : S.rt && S.rt.retest ? '前の安値を試している（分かれ目 ' + usd(S.rt.level) + '）' : '特になし') + '</td></tr>' +
-    (p4On() ? '<tr><th>数週間</th><td>20日の高値 ' + usd(p4H20()) + ' を朝9時の終値で抜けるか</td></tr><tr><th>数か月</th><td>中期の判定 ' + Math.round(b.mNow) + '（20未満で1倍へ、75以上で2倍へ）</td></tr>' : '<tr><th>数週間</th><td>買い下がり ' + ladn + '／4回' + (P0.a === 'ladder' ? '（' + (ladderStartDay() >= 0 ? md(S.d.t[ladderStartDay()]) + 'の合図で、始められる' : '始められる') + '）' : ladn ? '（指値で待つ）' : '（終値が90日ぶりの安値を付けたら開始）') + '</td></tr>' +
+    (S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down') ? '' : p4On() ? '<tr><th>数週間</th><td>20日の高値 ' + usd(p4H20()) + ' を朝9時の終値で抜けるか</td></tr><tr><th>数か月</th><td>中期の判定 ' + Math.round(b.mNow) + '（20未満で1倍へ、75以上で2倍へ）</td></tr>' : '<tr><th>数週間</th><td>買い下がり ' + ladn + '／4回' + (P0.a === 'ladder' ? '（' + (ladderStartDay() >= 0 ? md(S.d.t[ladderStartDay()]) + 'の合図で、始められる' : '始められる') + '）' : ladn ? '（指値で待つ）' : '（終値が90日ぶりの安値を付けたら開始）') + '</td></tr>' +
     '<tr><th>数か月</th><td>確認買い ' + nb0 + '／2回。' + (b.eta ? '見込みは' + f(b.eta.from) + '〜' + f(b.eta.to) : '中期の判定 ' + Math.round(b.mNow) + '（75で合図）') + '</td></tr>') +
-    '<tr><th>数年</th><td>' + c0.name + '（半減期から' + c0.day + '日目）。売り始めの目安は ' + f2(c0.nextHalving + 400 * DAY) + '〜</td></tr></tbody></table>' : '';
+    '<tr><th>数年</th><td>' + c0.name + '（半減期から' + c0.day + '日目）。売り始めの目安は ' + f2(exitBase(c0) + 400 * DAY) + '〜</td></tr></tbody></table>' : '';
   return '<section class="card" id="c-bottom"><div class="row"><h2>底と買い場の見込み</h2><b class="' + sg.cls + '">' + sg.name + '</b></div><p>' + esc(sg.text) + '</p>' + tmap + gauge +
     '<details class="more-in"><summary>底の値段のシナリオ・下値の目安</summary><p>今は天井から <b class="num">' + pc(b.dd, 0) + '</b>、' + b.daysTop + '日。半減期から' + b.day + '日目。200週線の' + pc(b.wr, 0) + '、長期成長線に対して過去の下位' + pc(b.valPct, 0, false) + 'の安さです。</p>' +
     '<p class="sub">底の値段の物差し（実現価格、200週線、天井からの下げの傾向など）は、判定タブの「今どこ？」に1か所にまとめています。</p>' +
     '<p class="sub">前の安値の試し直しと分かれ目は判定タブの「今どこ？」に、この先7日の値段の幅は「この先7日の見込み」に、まとめています。</p>' +
-    (p4On() ? '' : '<h3>確認買いが出るまでの見込み</h3>') + (p4On() ? '' : b.eta ? '<p>中期の判定が今と同じくらい弱かった日から、過去3回の底値圏で買い判定が出るまでは、中央値で' + WAIT.med + '日、半分のケースが' + WAIT.q25 + '〜' + WAIT.q75 + '日でした。今日から数えると <b>' + f(b.eta.from) + '〜' + f(b.eta.to) + '</b>（中心は' + f(b.eta.med) + '）です。</p><p class="sub">その間にさらに下げた幅は中央値で' + pc(WAIT.dnMed, 0) + '、悪い方の4回に1回は' + pc(WAIT.dnQ25, 0) + '。買い判定が出た日の値段は、今日の値段と比べて中央値で' + pc(WAIT.pxMed, 0) + '（' + pc(WAIT.pxQ25, 0) + '〜' + pc(WAIT.pxQ75, 0) + '）でした。底で買うのではなく、底を打って上向いたのを確認した値段で買う、という見込みです。</p>' : '<p>中期の判定はすでに弱い水準を抜けています（今は' + Math.round(b.mNow) + '、買い好機は75以上）。買い判定は近いうちに出る可能性があります。上の「今日どうするか」と暫定の枠を毎日見てください。</p>') +
-    (p4On() ? '' : '<p class="sub">準備の目安：買い下がりは、底値圏で90日ぶりの安値を付けた日に始まります（予定額の半分を4回）。確認買い（残り半分を2回）は、上の時期が目安です。</p>') +
+    (p4Era() ? '' : '<h3>確認買いが出るまでの見込み</h3>') + (p4Era() ? '' : b.eta ? '<p>中期の判定が今と同じくらい弱かった日から、過去3回の底値圏で買い判定が出るまでは、中央値で' + WAIT.med + '日、半分のケースが' + WAIT.q25 + '〜' + WAIT.q75 + '日でした。今日から数えると <b>' + f(b.eta.from) + '〜' + f(b.eta.to) + '</b>（中心は' + f(b.eta.med) + '）です。</p><p class="sub">その間にさらに下げた幅は中央値で' + pc(WAIT.dnMed, 0) + '、悪い方の4回に1回は' + pc(WAIT.dnQ25, 0) + '。買い判定が出た日の値段は、今日の値段と比べて中央値で' + pc(WAIT.pxMed, 0) + '（' + pc(WAIT.pxQ25, 0) + '〜' + pc(WAIT.pxQ75, 0) + '）でした。底で買うのではなく、底を打って上向いたのを確認した値段で買う、という見込みです。</p>' : '<p>中期の判定はすでに弱い水準を抜けています（今は' + Math.round(b.mNow) + '、買い好機は75以上）。買い判定は近いうちに出る可能性があります。上の「今日どうするか」と暫定の枠を毎日見てください。</p>') +
+    (p4Era() ? '' : '<p class="sub">準備の目安：買い下がりは、底値圏で90日ぶりの安値を付けた日に始まります（予定額の半分を4回）。確認買い（残り半分を2回）は、上の時期が目安です。</p>') +
     '<p class="sub">この見込みは毎朝9時の確定データで計算し直します。根拠は過去3回のサイクルだけなので、時期も値段も幅を持って見てください。</p></details></section>';
 }
 function todayCard() {
@@ -2034,13 +2091,16 @@ function todayCard() {
     const rest = []; for (let k = done; k < LAD_N; k++) rest.push(usd2(base * (1 - LAD_STEP * k)) + '（-' + (LAD_STEP * 100 * k) + '%）');
     ladBox = '<div class="prov chg pu"><b>買い下がり中：' + done + '／4回（' + sym + '、1回目 ' + usd2(base) + '）</b><p>' + (rest.length ? '残りの指値：' + rest.join('、') + '。1本 ' + usd(b0.total * LAD_SHARE / LAD_N) + ' ずつ。約定したら「買い下がり」で記録してください。' : '4回とも買い終えました。あとは持ち続けて、確認買いと出口の合図を待ちます。') + '</p></div>'; }
   const buys = cycleBuys(), rec = '<div class="buyrec"><span>買い下がり <b class="num">' + (p.lad || []).length + '</b>／4、確認買い <b class="num">' + buys.length + '</b>／2' + (buys.length ? '（最後は ' + md(buys[buys.length - 1].t) + '、BTC ' + usd(buys[buys.length - 1].btc) + '）' : '') + '</span><span><button class="link" data-rec="buy">買った玉を記録する</button></span></div>';
-  if (p4On()) { const mm = p4MM(), lev2 = (LS.get('pos', []) || []).some(p => ETF[p.sym] && ETF[p.sym].L === 2);
-    /* 中期20未満で、まだ2倍なら「替える日」。1倍で持っていて中期75以上なら「2倍に戻す日」 */
-    const st4 = mm < LEV_OFF && lev2 ? ['v-avoid', '1倍に替える日', '中期の判定が' + Math.round(mm) + 'まで下がりました（20未満）。今夜の通常取引で、MSTU→MSTR、CONL→COINに替えます。']
-      : mm < LEV_OFF ? ['v-wait', '1倍で持つ', '中期の判定は' + Math.round(mm) + 'です。2倍に戻すのは、中期の判定が75以上になった日です。']
-      : mm >= LEV_ON && !lev2 ? ['v-buy', '2倍に戻す日', '中期の判定が' + Math.round(mm) + 'になり、上向きを確認しました。今夜の通常取引で、MSTR→MSTU、COIN→CONLに戻します。']
-      : (p4Add() || {}).k === 'buy' ? ['v-buy', '買い増しの合図', p4AddItems()[0].t + '。中期の判定が75以上で、20日の高値を終値で上抜けました。今ある株はそのまま持ちます。']
-      : ['v-buy', '持ち続ける', (p4Add() ? p4Add().t + (p4Add().need ? '（' + p4Add().need.join('、') + '）' : '') + '。' : '現金は使い切っていて、新しく買うものはありません。') + '中期の判定が20未満にならない限り、MSTU・CONL・ASSTはそのまま持ちます（今 ' + (ok(mm) ? Math.round(mm) : '—') + '）。'];
+  if (p4On()) { const mm = p4MM(), r = Math.round(mm), L = p4Lots(), H0 = S.hold || [], sw = H0.filter(h => h.a === 'switch'), rl = H0.filter(h => h.a === 'relev'), add = p4Add(), nr = nextRegTxt(), u = a => [...new Set(a)].join('、');
+    const own = L.s2.concat(L.s1).concat(asstQ() > 0 ? ['ASST'] : []).join('・');
+    const st4 = !ok(mm) ? ['v-na', '判定できません', '判定の土台の日足が取れていません。朝の通知の内容に従ってください。']
+      : swaps().length ? ['v-buy', '替え先を買う', swapItems().map(x => x.t).join('。') + '。' + nr + 'で。']
+      : sw.length ? ['v-avoid', '1倍に替える日', '中期の判定が' + r + 'まで下がりました（20未満）。' + nr + 'で、' + u(sw.map(h => h.p.sym + '→' + ETF[h.p.sym].und)) + 'に替えます。']
+      : rl.length ? ['v-buy', '2倍に戻す日', '中期の判定が' + r + 'になり、上向きを確認しました。' + nr + 'で、' + u(rl.map(h => h.p.sym + '→' + LEVOF[h.p.sym])) + 'に戻します。']
+      : add && add.k === 'buy' ? ['v-buy', '買い増しの合図', p4AddItems()[0].t + '。' + (add.part === 2 ? '1回目から14日以上たち、もう一度' : '') + '中期の判定が75以上で、20日の高値を終値で上抜けました。' + (L.all.length ? '今ある株はそのまま持ちます。' : '')]
+      : !L.all.length ? ['v-wait', add ? '現金で待つ' : '持っている株なし', (add ? add.t + (add.need ? '（' + add.need.join('、') + '）' : '') + '。' : '記録した株も現金もありません。') + '中期の判定は' + r + 'です。']
+      : mm < LEV_OFF ? ['v-wait', '1倍で持つ', '中期の判定は' + r + '（20未満）です。' + own + 'はそのまま。2倍に戻すのは、中期の判定が75以上になった朝です。']
+      : ['v-buy', '持ち続ける', (add ? add.t + (add.need ? '（' + add.need.join('、') + '）' : '') + '。' : '') + own + 'はそのまま持ちます。' + (L.two.length ? '中期の判定が20未満になった朝に、2倍を1倍に替えます' : '中期の判定が75以上になった朝に、2倍に戻します') + '（今 ' + r + '）。'];
     return '<section class="today">' + cycleStrip() + '<h1 class="' + st4[0] + '">' + st4[1] + '</h1><p class="today-lead">' + st4[2] + '</p>' +
       (rows ? '<details class="more-in"><summary>MSTR・COIN・MSTU・CONLの今の値段</summary>' + rows + '</details>' : '') + sessionStrip() + '</section>'; }
   { const sl = (S.hold || []).filter(h => h.a === 'sell' || h.a === 'trim'); if (sl.length && S.cyc && (S.cyc.phase === 'top' || S.cyc.phase === 'down')) return '<section class="today">' + cycleStrip() + '<h1 class="v-avoid">' + (sl.some(h => h.a === 'sell') ? '売る' : '分けて売る') + '</h1><p class="today-lead">' + esc(sl[0].why[0] || '') + '</p>' + (rows ? '<details class="more-in"><summary>MSTR・COIN・MSTU・CONLの今の値段</summary>' + rows + '</details>' : '') + sessionStrip() + '</section>'; }
@@ -2199,7 +2259,7 @@ function viewVerify() {
     '<p class="sub">' + h.d + '日後に上がっていれば勝ち。検証期間は ' + (ev.first >= 0 ? ymd(S.d.t[ev.first]) : '—') + ' 以降の ' + ev.st.all.n + ' 日（重なりのない独立した期間に直すと約 ' + ev.indep + ' 回分）。各日の判定には、その日までに分かっていたデータだけを使っています。</p></section>' +
     '<section class="card"><h2>シグナルどおりに売買した場合</h2>' + equityChart() + '<p class="keys"><span><i class="k-px"></i>シグナルに従う</span><span><i class="k-200"></i>持ち続ける</span></p>' +
     '<table class="tbl"><thead><tr><th></th><th>年率</th><th>最大下落</th><th>保有日の割合</th></tr></thead><tbody><tr><th>シグナルに従う</th><td class="num">' + pc(sim.cagr, 0) + '</td><td class="num">' + pc(sim.mdd, 0) + '</td><td class="num">' + pc(sim.exposure, 0, false) + '</td></tr><tr><th>持ち続ける</th><td class="num">' + pc(sim.bcagr, 0) + '</td><td class="num">' + pc(sim.bmdd, 0) + '</td><td class="num">100%</td></tr></tbody></table>' +
-    '<p class="sub">スコア60以上で買い、40未満で売り、その間は維持。売買のたびに手数料0.1%を引いています。売買 ' + sim.trades + ' 回、' + sim.years.toFixed(1) + ' 年間。BTC現物での結果で、関連株の結果は「関連株」タブにあります。</p></section>' +
+    '<p class="sub">スコア60以上で買い、40未満で売り、その間は維持。売買のたびに手数料0.1%を引いています。売買 ' + sim.trades + ' 回、' + sim.years.toFixed(1) + ' 年間。BTC現物での結果です。</p></section>' +
     '<section class="card"><div class="row"><h2>直近の答え合わせ</h2><span class="num muted">' + hits + '/' + judged.length + ' 的中</span></div><ul class="calls">' + pend + calls + '</ul><p class="sub">' + h.d + '日おきに1件ずつ。買い系は上昇で的中、見送りは下落で的中、様子見は対象外です。</p></section>' +
     '<section class="card"><h2>このアプリが記録した判定</h2>' + live + '<p class="sub">開いた日の判定をこの端末に保存し、期日が来たら自動で照合します。後から計算し直した判定ではなく、その日に実際に表示した内容の記録です。</p></section>' +
     '<details class="card"><summary>計算のしかた</summary><p>テクニカル9種、出来高4種、オプション2種（Deribit DVOL、2021年以降）、資金調達率2種（Binance先物、2019年以降）、長期サイクル2種（長期成長線と200週線からの乖離。長期の判定だけに使用）の指標を毎日計算します。各指標が過去4年間で「' + h.d + '日後のリターン」とどれだけ連動していたかを相関で測り、それを重みにして合成したものがスコアです。スコアは過去4年の中での順位（0〜100）に直しています。</p><p>重みの計算にはその日より前に結果が確定していたデータしか使わないため、上の成績はすべて「当時知り得た情報だけで出した判定」の結果です。プット・コール比率、スキュー、建玉、清算の集中帯は長期の履歴が公開されていないのでスコアには入れず、警戒フラグとして判定を一段階下げる用途に限っています。</p></details>' + '</details>' + statusCard();
@@ -2313,10 +2373,10 @@ function viewStocks() {
     const pi = S.pendingImport, nm = { buy: '確認買い', ladder: '買い下がり', trial: '試し', old: '以前からの保有', cash: '売ったお金' };
     h += '<section class="card" style="border:2px solid var(--buy)"><h2>記録の取り込み</h2>' + (pi.length ? (pi.some(x => x.r) ? '<p>' + [...new Set(pi.filter(x => x.r).map(x => x.sym))].join('・') + ' の今までの記録を消して、次の内容に置き換えます。</p>' : '<p>次の記録を、この端末に取り込みます。</p>') + '<ul class="pair">' + pi.map(x => '<li><span><b>' + x.sym + '</b>　' + nm[x.kind] + '</span><span class="num">' + (x.kind === 'cash' ? usd(x.cost) : usd2(x.cost) + ' × ' + x.qty + '株') + (x.date ? '　' + esc(x.date) : '') + '</span></li>').join('') + '</ul><button class="btn" id="imp-ok">取り込む</button><button class="btn ghost" id="imp-no">やめる</button>' : '<p class="muted">リンクの中身を読めませんでした。</p><button class="btn ghost" id="imp-no">閉じる</button>') + '</section>';
   }
-  h += '<section class="card" id="fund"><h2>資金</h2><dl class="kv"><dt>現金（買うために用意している額）</dt><dd class="num">' + usd(cashBal()) + '</dd></dl><div class="form"><label>現金を直す（ドル）<input id="cash-set" type="number" inputmode="decimal" step="0.01" placeholder="' + cashBal() + '"></label><button class="btn ghost" id="cash-save">現金を直す</button><label>買う銘柄<select id="buy-tk">' + [['MSTU', 'MSTU（MSTRの2倍）'], ['CONL', 'CONL（COINの2倍）'], ['MSTR', 'MSTR'], ['COIN', 'COIN'], ['auto', '状況で選ぶ（5人の会議で決める）']].map(x => '<option value="' + x[0] + '"' + (((S.cfg && S.cfg.buy) || 'auto') === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></label><button class="btn ghost" id="tk-save">買う銘柄を決める</button></div><p class="sub">買った玉を記録すると、その金額が現金から自動で引かれます。売ったときは、玉の「売った」に受取額を入れると現金に足されます。</p></section>';
-  const recK = S.recKind || (S.plan && S.plan.a !== 'buy' && (S.plan.a === 'ladder' || (S.plan.lad || []).length) ? 'ladder' : 'buy'), recT = S.plan ? planTicker(S.plan) : buyTicker();
+  h += '<section class="card" id="fund"><h2>資金</h2><dl class="kv"><dt>現金（買うために用意している額）</dt><dd class="num">' + usd(cashBal()) + '</dd></dl><div class="form"><label>現金を直す（ドル）<input id="cash-set" type="number" inputmode="decimal" step="0.01" placeholder="' + cashBal() + '"></label><button class="btn ghost" id="cash-save">現金を直す</button><label>ASSTの株数（売ったら0）<input id="asst-set" type="number" inputmode="decimal" placeholder="' + asstQ() + '"></label><button class="btn ghost" id="asst-save">ASSTの株数を直す</button><label>買う銘柄<select id="buy-tk">' + [['MSTU', 'MSTU（MSTRの2倍）'], ['CONL', 'CONL（COINの2倍）'], ['MSTR', 'MSTR'], ['COIN', 'COIN'], ['auto', '状況で選ぶ（5人の会議で決める）']].map(x => '<option value="' + x[0] + '"' + (((S.cfg && S.cfg.buy) || 'auto') === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></label><button class="btn ghost" id="tk-save">買う銘柄を決める</button></div><p class="sub">買った玉を記録すると、その金額が現金から自動で引かれます。売ったときは、玉の「売った」に受取額を入れると現金に足されます。</p></section>';
+  const recK = p4On() ? 'buy' : S.recKind || (S.plan && S.plan.a !== 'buy' && (S.plan.a === 'ladder' || (S.plan.lad || []).length) ? 'ladder' : 'buy'), recT = S.plan ? planTicker(S.plan) : buyTicker();
   h += '<section class="card" id="pos-form"><h2>買った玉を記録する</h2>' + (pos.length ? '<ul class="pair">' + pos.map((p, i) => '<li class="lot"><span><b>' + p.sym + '</b>　' + (p.kind === 'cash' ? '売ったお金' : p.kind === 'ladder' ? '買い下がり' : p.kind === 'trial' ? '試し' : p.kind === 'buy' ? '確認買い' : '以前からの保有') + '　<span class="num">' + (p.kind === 'cash' ? usd(p.cost) : usd2(p.cost) + (p.qty ? ' × ' + p.qty + '株' : '')) + (p.date ? '　' + esc(p.date) : '') + '</span></span><span class="lot-act">' + (p.kind !== 'cash' ? '<input type="number" inputmode="decimal" id="q-' + i + '" placeholder="残りの株数" value="' + (p.qty || '') + '"><button class="link" data-qty="' + i + '">株数を直す</button>' : '') + '<input type="number" inputmode="decimal" id="s-' + i + '" placeholder="受取額$"><button class="link" data-sell="' + i + '">売った</button><button class="link" data-delpos="' + i + '">記録だけ消す</button></span></li>').join('') + '</ul>' : '<p class="muted">まだ記録がありません。買うたびに1つずつ記録すると、玉ごとに撤退ラインと「持ち続ける／乗り換える／売る」が判定タブに常に出て、割ったときは一番上にアラームが出ます。</p>') +
-    '<div class="form"><label>種類<select id="pos-kind"><option value="ladder"' + (recK === 'ladder' ? ' selected' : '') + '>買い下がり（-10%ごとに4回まで）</option><option value="buy"' + (recK === 'buy' ? ' selected' : '') + '>確認買い（買い判定で買った）</option><option value="old">以前から持っている（アラームなし）</option></select></label><label>銘柄<select id="pos-sym">' + ['MSTU', 'CONL', 'MSTR', 'COIN', 'MSTZ'].map(x => '<option' + (recT === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label><label>平均の買値（ドル）<input id="pos-cost" type="number" inputmode="decimal" step="0.01" placeholder="例：25.40"></label><label>株数（空欄でも可）<input id="pos-qty" type="number" inputmode="decimal" placeholder="例：100"></label><label>買った日（空欄なら今日）<input id="pos-date" type="date"></label><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input id="pos-pay" type="checkbox" checked style="width:auto;min-height:0"> 現金から差し引く</label><button class="btn" id="pos-add">この玉を記録する</button></div><p class="sub">この端末の中だけに保存されます。株式併合があった銘柄は、moomooに表示されている今の平均取得単価を入れてください。</p></section>';
+    '<div class="form"><label>種類<select id="pos-kind"><option value="ladder"' + (recK === 'ladder' ? ' selected' : '') + '>買い下がり（-10%ごとに4回まで）</option><option value="buy"' + (recK === 'buy' ? ' selected' : '') + '>確認買い（買い判定で買った）</option><option value="old">以前から持っている（アラームなし）</option></select></label><label>銘柄<select id="pos-sym">' + ['MSTU', 'CONL', 'MSTR', 'COIN', 'MSTZ'].map(x => '<option' + (recT === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label><label>平均の買値（ドル）<input id="pos-cost" type="number" inputmode="decimal" step="0.01" placeholder="例：25.40"></label><label>株数<input id="pos-qty" type="number" inputmode="decimal" placeholder="例：100"></label><label>買った日（空欄なら今日）<input id="pos-date" type="date"></label><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input id="pos-pay" type="checkbox" checked style="width:auto;min-height:0"> 現金から差し引く</label><button class="btn" id="pos-add">この玉を記録する</button></div><p class="sub">この端末の中だけに保存されます。株式併合があった銘柄は、moomooに表示されている今の平均取得単価を入れてください。</p></section>';
   h += '<h2 class="sec" style="margin-top:22px">銘柄の分析</h2>';
   ['MSTR', 'COIN'].forEach(sym => {
     const st = S.stocks[sym]; if (!st) return;
@@ -2339,9 +2399,9 @@ function viewStocks() {
 
   if (!have.length && !['MSTR', 'COIN'].some(s => S.stocks[s])) h += '<section class="card"><p class="muted">株価を読み込んでいます…</p></section>';
   if (S.stkSrc) h += '<p class="sub">株価：' + esc(S.stkSrc) + '。米国市場の終値を、取引終了後に毎日取り込んでいます。</p>';
-  h += '<section class="card"><h2>設定</h2><div class="form"> <details><summary class="sub">米国株の今の値段（Twelve Dataの無料キーを入れると、10分ごとに実際の値段）</summary><label>Twelve Data のAPIキー<input id="td-key" type="text" autocomplete="off" value="' + esc(S.cfg.tdKey || '') + '" placeholder="キーを貼り付け"></label></details><label>BTCの価格データ<select id="src"><option value="auto"' + (S.cfg.src !== 'bitstamp' ? ' selected' : '') + '>Binance（2017年〜、出来高が大きい）</option><option value="bitstamp"' + (S.cfg.src === 'bitstamp' ? ' selected' : '') + '>Bitstamp（2014年〜、検証期間が長い）</option></select></label><button class="btn" id="cfg-save">設定を保存して更新する</button><button class="btn ghost" id="cfg-reset">保存データをすべて消す</button></div><p class="sub">設定・判定の記録・追加したイベントは、このブラウザの中だけに保存されます。</p></section>' +
+  h += '<section class="card"><h2>設定</h2><div class="form"> <details><summary class="sub">米国株の今の値段（Twelve Dataの無料キーを入れると、10分ごとに実際の値段）</summary><label>Twelve Data のAPIキー<input id="td-key" type="text" autocomplete="off" value="' + esc(S.cfg.tdKey || '') + '" placeholder="キーを貼り付け"></label></details><p class="sub">判定に使う日足は、Bitstampの確定した日足（通知・検証と同じ）に固定しています。</p><button class="btn" id="cfg-save">設定を保存して更新する</button><button class="btn ghost" id="cfg-reset">保存データをすべて消す</button></div><p class="sub">設定・判定の記録・追加したイベントは、このブラウザの中だけに保存されます。</p></section>' +
     '<section class="card"><h2>記録の控え</h2><p>買った玉・現金・設定・追加した予定・判定の記録を、リンク1つに控えます。ブラウザのデータが消えても、このリンクを開けば戻せます。</p><button class="btn ghost" id="bk-make">控えのリンクを作る</button>' + (S.bkLink ? '<textarea id="bk-out" readonly style="width:100%;height:90px;margin-top:8px;font:12px monospace">' + esc(S.bkLink) + '</textarea><p class="sub">' + (S.bkCopied ? 'コピーしました。メモアプリなどに貼って保存してください。' : '長押しでコピーして、メモアプリなどに保存してください。') + '記録を足したら、作り直してください。</p>' : '') + '</section>' +
-    '<section class="card"><h2>通知</h2><p>アプリを閉じていても、大事な合図（買い下がり開始、確認買い、2倍の乗り換え、安値割れ、サイクルの切り替わり、重要な発表の2日前）をスマホに通知します。毎朝9時すぎに、確定した日足で判定します。</p><ol class="steps"><li>Google Playで「ntfy」アプリを入れる</li><li>アプリの「＋」から、チャットで伝えたトピック名を入れて登録する（このページには載せていません）</li></ol><p class="sub">トピック名を知っている端末にしか届きません。名前は推測できない長さにしてあり、GitHubの非公開の設定に保存しています。他の人に教えないでください。通知には、あなたの玉や現金の情報は含まれません（市場全体の合図だけです）。玉ごとの撤退ラインは、アプリを開いたときにアラームで出ます。</p></section>';
+    '<section class="card"><h2>通知</h2><p>アプリを閉じていても、大事な合図（2倍↔1倍の乗り換え、買い増しの合図、出口の合図、安値割れ、サイクルの切り替わり、重要な発表の2日前）を、毎朝9時20分ごろ、確定した日足で判定してスマホに通知します。これとは別に、見張っている線（20日の高値など）をBTCの1時間足の終値が抜けたときは、1時間ごとに通知します。</p><ol class="steps"><li>Google Playで「ntfy」アプリを入れる</li><li>アプリの「＋」から、チャットで伝えたトピック名を入れて登録する（このページには載せていません）</li></ol><p class="sub">トピック名を知っている端末にしか届きません。名前は推測できない長さにしてあり、GitHubの非公開の設定に保存しています。他の人に教えないでください。通知には、持っている銘柄の名前（MSTU・CONLなど）とMSTUの買値は入りますが、株数と現金は入りません。玉ごとの撤退ラインは、アプリを開いたときにアラームで出ます。</p></section>';
   return h;
 }
 
@@ -2381,6 +2441,7 @@ document.addEventListener('click', e => {
   const sv = e.target.closest && e.target.closest('.turn-svg');
   if (sv) { const pts = JSON.parse(sv.dataset.pts), r = sv.getBoundingClientRect(), W = +sv.dataset.w, pl = +sv.dataset.pl, pr = +sv.dataset.pr, x = (e.clientX - r.left) / r.width * W, k = Math.max(0, Math.min(pts.length - 1, Math.round((x - pl) / (W - pl - pr) * (pts.length - 1)))), p = pts[k], cx = pl + k / (pts.length - 1) * (W - pl - pr);
     const ln = sv.querySelector('.tcur'); ln.setAttribute('x1', cx); ln.setAttribute('x2', cx); const o = sv.parentNode.querySelector('.tread'); if (o) o.textContent = p[0] + '　BTC $' + p[1].toLocaleString('en-US') + '　底らしさ ' + p[2] + '%　中期 ' + p[3]; return; }
+  { const li = e.target.closest && e.target.closest('.todo li[data-done]'); if (li && !e.target.closest('button') && !e.target.closest('a')) { const key = 'done.' + dkey(Date.now()), a = new Set(LS.get(key, [])), k = li.dataset.done; a.has(k) ? a.delete(k) : a.add(k); LS.set(key, [...a]); render(); return; } }
   const t = e.target.closest('button'); if (!t) return;
   if (t.dataset.ui) { LS.set('ui', t.dataset.ui); render(); window.scrollTo(0, 0); return; }
   if (t.dataset.q) { const c = t.closest('.qcard'); if (c) { c.classList.toggle('qopen'); t.textContent = c.classList.contains('qopen') ? '×' : '?'; } return; }
@@ -2401,18 +2462,31 @@ document.addEventListener('click', e => {
   else if (t.id === 'rs-no') { S.pendingRestore = null; render(); }
   else if (t.id === 'imp-ok') { const rs = new Set((S.pendingImport || []).filter(x => x.r).map(x => x.sym)); const a = LS.get('pos', []).filter(x => !rs.has(x.sym)), key = x => [x.sym, x.kind, x.date, +x.cost, x.qty || 0].join('|'), have = new Set(a.map(key)); const imp = S.pendingImport || []; if (imp.some(x => x.kind === 'cash')) setCash((imp.some(x => x.r) ? 0 : cashBal()) + imp.filter(x => x.kind === 'cash').reduce((s, x) => s + (+x.cost || 0), 0)); imp.filter(x => x.kind !== 'cash').forEach(x => { if (!have.has(key(x))) a.push(Object.assign({ at: Date.now() }, x)); }); LS.set('pos', a); S.pendingImport = null; if (S.R) { S.plan = buildPlan(); S.pick = pickStock(); S.hold = holdAll(); writeLog(); } location.hash = 'judge'; }
   else if (t.id === 'imp-no') { S.pendingImport = null; render(); }
-  else if (t.dataset.sell != null) { const k = +t.dataset.sell, a = LS.get('pos', []), v = +$('#s-' + k).value; if (!(v > 0)) { $('#s-' + k).placeholder = '受取額を入れて'; return; } setCash(cashBal() + v); a.splice(k, 1); LS.set('pos', a); if (S.R) { S.plan = buildPlan(); S.pick = pickStock(); S.hold = holdAll(); } render(); }
-  else if (t.id === 'cash-save') { const v = +$('#cash-set').value; if (v >= 0 && $('#cash-set').value !== '') { setCash(v); render(); } }
+  else if (t.dataset.sell != null) { const k = +t.dataset.sell, a = LS.get('pos', []), v = +$('#s-' + k).value; if (!(v > 0)) { $('#s-' + k).placeholder = '受取額を入れて'; return; }
+    const lot = a[k], h = (S.hold || []).find(x => x.i === k), q = $('#q-' + k) ? +$('#q-' + k).value : NaN;
+    let got = v; const owed = +LS.get('owed', 0) || 0, use = Math.min(owed, got); if (use > 0) { LS.set('owed', owed - use); got -= use; }
+    setCash(cashBal() + got);
+    if (lot && h && (h.a === 'switch' || h.a === 'relev') && got > 1) { const to = h.a === 'switch' ? ETF[lot.sym].und : LEVOF[lot.sym], sw = swaps(); sw.push({ sym: to, amt: Math.round(got * 100) / 100, t: Date.now() }); LS.set('swap', sw); }
+    if (lot && q > 0 && lot.qty > 0 && q < lot.qty) lot.qty = q; else a.splice(k, 1);
+    LS.set('pos', a); if (S.R) { S.plan = buildPlan(); S.pick = pickStock(); S.hold = holdAll(); } render(); }
+  else if (t.dataset.asst != null) { LS.set('asst', Math.max(0, +t.dataset.asst || 0)); render(); }
+  else if (t.id === 'asst-save') { const v = +$('#asst-set').value; if (v >= 0 && $('#asst-set').value !== '') { LS.set('asst', v); render(); } }
+  else if (t.id === 'cash-save') { const v = +$('#cash-set').value; if (v >= 0 && $('#cash-set').value !== '') { setCash(v); LS.del('swap'); LS.del('owed'); if (v < P4ADD_MIN) LS.del('p4add'); if (S.R) S.hold = holdAll(); render(); } }
   else if (t.id === 'tk-save') { S.cfg = Object.assign({}, S.cfg, { buy: $('#buy-tk').value }); LS.set('cfg', S.cfg); if (S.R) { S.plan = buildPlan(); S.hold = holdAll(); } render(); }
   else if (t.dataset.qty != null) { const k = +t.dataset.qty, a = LS.get('pos', []), v = +$('#q-' + k).value; if (a[k] && v > 0) { a[k].qty = v; LS.set('pos', a); if (S.R) { S.pick = pickStock(); S.hold = holdAll(); } render(); } }
   else if (t.id === 'pos-add') {
     const cost = +$('#pos-cost').value, qty = +$('#pos-qty').value || null, date = $('#pos-date').value || null;
     if (!(cost > 0)) { t.textContent = '買値を入力してください'; return; }
+    if (!(qty > 0)) { t.textContent = '株数を入力してください'; return; }   // 株数のない記録は、金額の計算ができず画面が止まるので受け付けない
     const today = dkey(Date.now()), dt = date || today, kind = $('#pos-kind') ? $('#pos-kind').value : 'buy';
-      const lot = { sym: $('#pos-sym').value, cost, qty, date: dt, kind, at: Date.now() }; if (dt === today && ok(S.price)) lot.btc = Math.round(S.price);
-      const a = LS.get('pos', []); a.push(lot);
-      if ((kind === 'buy' || kind === 'trial' || kind === 'ladder') && qty && $('#pos-pay') && $('#pos-pay').checked) setCash(cashBal() - cost * qty);
-      LS.set('pos', a); S.recKind = null; if (S.R) { S.plan = buildPlan(); S.pick = pickStock(); S.hold = holdAll(); writeLog(); } location.hash = 'judge';
+    const lot = { sym: $('#pos-sym').value, cost, qty, date: dt, kind, at: Date.now() }; if (dt === today && ok(S.price)) lot.btc = Math.round(S.price);
+    const sw = LS.get('swap', []) || [], si = sw.findIndex(x => x.sym === lot.sym), pa = si < 0 ? p4Add() : null;
+    if (si >= 0) { sw.splice(si, 1); LS.set('swap', sw); }   // 乗り換えの替え先を買った
+    else if (kind === 'buy' && pa && pa.k === 'buy' && ETF[lot.sym] && ETF[lot.sym].L === 2) { lot.add = pa.part; if (pa.part === 1) LS.set('p4add', { t: Date.now() }); else LS.del('p4add'); }   // 買い増しの合図が出ている日に買った分だけ、1回目・2回目と数える
+    const a = LS.get('pos', []); a.push(lot);
+    if (si >= 0 || ((kind === 'buy' || kind === 'trial' || kind === 'ladder') && $('#pos-pay') && $('#pos-pay').checked)) { const need = cost * qty, have = cashBal(); if (need > have + 0.005) LS.set('owed', (+LS.get('owed', 0) || 0) + need - have); setCash(have - need); }   // 先に買いを記録して現金が足りない分は覚えておき、後の「売った」の受取額から引く（無いお金が現金に残らないように）
+    if (cashBal() < P4ADD_MIN && !(lot.add === 1)) LS.del('p4add');
+    LS.set('pos', a); S.recKind = null; if (S.R) { S.plan = buildPlan(); S.pick = pickStock(); S.hold = holdAll(); writeLog(); } location.hash = 'judge';
   }
   else if (t.dataset.keep != null) { const a = LS.get('pos', []), k = +t.dataset.keep; if (a[k]) { if (a[k].keep2x) delete a[k].keep2x; else a[k].keep2x = ymd(Date.now()) + 'に決定'; LS.set('pos', a); S.hold = holdAll(); render(); } }
   else if (t.dataset.ord) {
@@ -2430,7 +2504,7 @@ document.addEventListener('click', e => {
   else if (t.id === 'trial-clear') { LS.del('trial'); if (S.R) { S.plan = buildPlan(); S.hold = holdAll(); } render(); }
   else if (t.id === 'buy-add') { const a = LS.get('buys', []); a.push({ t: Date.now(), btc: Math.round(S.price) }); LS.set('buys', a); if (S.R) { S.plan = buildPlan(); S.hold = holdAll(); } render(); }
   else if (t.id === 'buy-undo') { const a = LS.get('buys', []); a.pop(); LS.set('buys', a); if (S.R) { S.plan = buildPlan(); S.hold = holdAll(); } render(); }
-  else if (t.id === 'cfg-save') { S.cfg = { tdKey: $('#td-key').value.trim(), src: $('#src').value }; LS.set('cfg', S.cfg); S.stocks = {}; refreshAll(); }
+  else if (t.id === 'cfg-save') { S.cfg = Object.assign({}, S.cfg, { tdKey: $('#td-key').value.trim(), src: 'bitstamp' }); LS.set('cfg', S.cfg); S.stocks = {}; refreshAll(); }
   else if (t.id === 'cfg-reset') {
     if (t.dataset.sure) { ['daily', 'dvol', 'fund', 'log', 'events', 'cfg', 'stk.MSTR', 'stk.COIN', 'long', 'pos', 'buys', 'ranges', 'trial', 'cash', 'orders'].forEach(LS.del); location.reload(); }
     else { t.dataset.sure = '1'; t.textContent = 'もう一度押すと、記録もすべて消えます'; }
