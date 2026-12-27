@@ -592,3 +592,5 @@
 - 通知の本番確認：2026-12-26 23:32（日本時間）に「潮目の通知テスト」を1通送った（ntfy 200）。新しい daily_signal.js も本番で動き、記録に stp・xn が入った。新しい日足を処理する最初の朝は 12/27（11:30 に確認の予約あり）。
 - 通知テストの動かし方：`gh api -X POST repos/yasuaki0106-debug/shiome/actions/workflows/update-stocks.yml/dispatches -f ref=main -f 'inputs[test]=1'`（gh workflow run は GraphQL が使えず失敗する）。
 - mNAV（MSTRの株の価値÷保有BTCの価値）の記録 scripts/fetch_mnav.py は、strategy.com が403を返し、一度も取れていない（data/mnav.json が無い。画面には何も出ないだけ）。MSTRがBTCより先に天井を付ける理由に関わる数字だが、取得元が無い。
+- 朝の判定の起動（2026-12-27 利用者の了承）：GitHub の予定実行が遅れる（12/27 は 11:40 になっても始まらず、手動で起動した）ので、Claude 側の予約「潮目：朝の判定を起動」（毎朝 9:10 日本時間、trig_01VyX3tqmcAcNREkNB292uUq）が update-stocks.yml を起動して結果を確かめる。コードは変えない。止めるときは予約を無効にする。
+- 12/27 の朝の判定（12/26 の足）：終値 $49,306、中期 91、通知 0件。新しい項目（mm・add・exit・stp・xn）が記録に入った。
