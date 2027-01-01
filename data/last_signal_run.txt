@@ -1,2 +1,2 @@
-{"d":"2026-12-30","px":49947,"s":71,"m":90,"mm":90.1,"l":98,"g":83,"ph":"bottom","day":985,"lad":false,"conf":true,"lev":"on","rt":null,"add":0,"exit":false,"stp":{"MSTR":0,"COIN":0},"xn":0,"ev":[]}
+{"d":"2026-12-31","px":49320,"s":60,"m":83,"mm":83.4,"l":98,"g":83,"ph":"bottom","day":986,"lad":false,"conf":true,"lev":"on","rt":null,"add":0,"exit":false,"stp":{"MSTR":0,"COIN":0},"xn":0,"ev":[]}
 予定 34 件・休場日 31 件
